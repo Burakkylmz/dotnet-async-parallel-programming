@@ -118,7 +118,7 @@ See the [LAB01 guide](labs/LAB01/README.md), the [endpoints](src/ShipmentTrackin
 
 ## Day 2
 
-Day 2 covers CPU parallelism and thread safety. The [Day 2 lab guide](labs/day-02.md) now contains M06 to M10.
+Day 2 covers CPU parallelism and thread safety. The [Day 2 lab guide](labs/day-02.md) now contains M06 to M10 and a link to LAB02.
 
 ### M06 demo — Threads and task scheduling
 
@@ -188,6 +188,15 @@ dotnet-counters monitor --process-id <ShipmentTracking.Api PID> --counters Syste
 
 See the [M10 lab section](labs/day-02.md#m10--performance-and-production-considerations), the [demo source](demos/M10/BlockingVsAsyncLoad.cs) and the [benchmark](benchmarks/Benchmark/Program.cs).
 
-## Later work
+## LAB02 — Parallel Shipment Pricing Engine
 
-The parallel pricing lab (LAB02) is a later exercise.
+No API is needed. Run from the repository root.
+
+```powershell
+dotnet build -c Release -m:1
+dotnet run -c Release --no-build --project src/ShipmentPricing.Console -- --lab
+```
+
+Without `--lab`, the console application runs only the sequential baseline.
+
+See the [LAB02 guide](labs/LAB02/README.md), the [parallel implementations](src/ShipmentPricing.Core/ParallelPricing.cs) and the [experiments](src/ShipmentPricing.Console/Lab.cs).

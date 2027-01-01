@@ -998,7 +998,7 @@ Common mistakes:
 Source: [Program.cs](../benchmarks/Benchmark/Program.cs). It uses [Pricing.cs](../src/ShipmentPricing.Core/Pricing.cs).
 
 - `Sequential` is the **baseline**.
-- `ParallelFor` is local to the benchmark. LAB02 will build the application version.
+- The parallel method now lives in [ParallelPricing.cs](../src/ShipmentPricing.Core/ParallelPricing.cs). [LAB02](LAB02/README.md) uses the same code.
 - Both price 10,000 shipments against 2,000 routes and return all results. Result allocation is measured. Data generation is not.
 - `Verify` compares all results before any measurement. A difference stops the program.
 - `[MemoryDiagnoser]` reports allocations.
@@ -1019,6 +1019,8 @@ Environment of this sample: BenchmarkDotNet 0.15.8, Windows 11, AMD Ryzen 7 7445
 | `ParallelFor` | 149.9 ms | 2.86 ms | 3.17 ms | 0.32 | 470.9 KB |
 
 Measurements used after outlier handling: 51 for `Sequential` and 19 for `ParallelFor`. One `ParallelFor` outlier was removed.
+
+This sample was measured before LAB02, with two methods. The project now runs four methods. See the [LAB02 results](LAB02/README.md#benchmarkdotnet-results-prepared).
 
 These numbers describe one computer. Your numbers will differ.
 
@@ -1230,3 +1232,14 @@ In minute 5 the server is already warm, so the blocking endpoint may show no dif
 - **Counter display** — On the runtime used here, the thread count and queue length are published as counter instruments. A tool can then show the change in each interval instead of the current value. Check the label in your tool version. `work_item.count` counts completed work items. It is not requests per second.
 - **More signals** — `dotnet.gc.pause.time`, `dotnet.gc.heap.total_allocated` and `dotnet.monitor.lock_contentions` can help to exclude other causes.
 - **Open and closed load** — The demo is a closed model: a fixed number of requests in progress. An open model sends requests at a fixed rate and shows queue growth better. Use a proper load-testing tool for that.
+
+## LAB02 — Parallel Shipment Pricing Engine
+
+Duration: 35 minutes. Price 10,000 shipments with `Parallel.For`, `Parallel.ForEach` and PLINQ, check every result, and measure speedup for several degrees of parallelism and workload sizes.
+
+```powershell
+dotnet build -c Release -m:1
+dotnet run -c Release --no-build --project src/ShipmentPricing.Console -- --lab
+```
+
+Open the [LAB02 guide](LAB02/README.md).
