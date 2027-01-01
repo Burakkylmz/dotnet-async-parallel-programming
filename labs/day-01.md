@@ -807,3 +807,236 @@ The program checks results and peaks, not times. Each scenario has one of three 
 - `HttpClient` can also limit connections with `SocketsHttpHandler.MaxConnectionsPerServer`. This limits connections, not operations, and it differs between HTTP/1.1 and HTTP/2.
 - .NET has rate limiter types in `System.Threading.RateLimiting`. This course does not implement them here.
 - `Channel<T>` with a bounded capacity is a later topic for producer and consumer queues.
+
+## M05 — Cancellation, timeouts and error handling
+
+### Learning objectives
+
+After this module, you can:
+
+- Pass a `CancellationToken` through an I/O operation.
+- Tell caller cancellation from an operation timeout.
+- Cancel a semaphore wait without losing or adding permits.
+- Return partial results when some carriers fail.
+- Say what a timeout measures.
+
+### Teaching plan (20 minutes)
+
+| Minutes | Topic |
+|---|---|
+| 3 | Cooperative cancellation |
+| 4 | `CancellationToken` and `CancellationTokenSource` |
+| 4 | Linked tokens and timeouts |
+| 3 | Partial failure handling |
+| 4 | Instructor demonstration |
+| 2 | L5 engineering discussion |
+
+### Business scenario
+
+A user tracks shipments from three carriers. One carrier is healthy, one returns an error and one is too slow. The user must get every answer that is available. If the user leaves, the system must stop the work that nobody needs.
+
+### Prerequisites
+
+- M01–M04
+- .NET 10 SDK and Windows PowerShell 5.1
+- A free port 5002, and no other client of the mock during the run
+
+### Cooperative cancellation
+
+Cancellation in .NET is a **request**. It does not stop a thread. Code must check the token, or pass it to an API that checks it. Code that ignores the token continues to run.
+
+### CancellationToken vs. CancellationTokenSource
+
+| Type | Role | Who has it |
+|---|---|---|
+| `CancellationTokenSource` | Decides when to cancel. Must be disposed. | The owner of the decision |
+| `CancellationToken` | Carries the signal. Cannot cancel. | The methods that do the work |
+
+| Member | Use |
+|---|---|
+| `Cancel()` | Request cancellation now |
+| `CancelAfter(time)` | Request cancellation after a delay |
+| `token.ThrowIfCancellationRequested()` | Check between steps and throw `OperationCanceledException` |
+
+### ASP.NET Core RequestAborted
+
+`HttpContext.RequestAborted` is cancelled when the client connection is aborted. A `CancellationToken` parameter in a Minimal API handler receives this token. See the [M02 endpoints](../src/ShipmentTracking.Api/M02Endpoints.cs).
+
+This M05 program **simulates** caller cancellation with a `CancellationTokenSource`. It is not a real client disconnect.
+
+### Propagation through layers
+
+Pass the same token from the endpoint to the service, to the HTTP or database call, and to the response reading. One missing step breaks the chain below it.
+
+```mermaid
+flowchart LR
+    U[Client leaves] --> R[RequestAborted]
+    R --> E[Endpoint]
+    E --> S[Service method]
+    S --> G["gate.WaitAsync(token)"]
+    S --> H["HttpClient.GetAsync(token)"]
+    H --> B["ReadFromJsonAsync(token)"]
+    H -. connection closed .-> D[Downstream may notice and stop]
+```
+
+### Linked tokens and timeouts
+
+A linked source is cancelled when **any** of its input tokens is cancelled. The linked token does not tell you which one. Check the original sources.
+
+```mermaid
+flowchart LR
+    C[Caller token] --> L[Linked token]
+    T["Timeout source: CancelAfter(2 s)"] --> L
+    L --> H[HTTP call and response reading]
+    H --> X{OperationCanceledException}
+    X -->|Caller cancelled| P[Propagate]
+    X -->|Only timeout fired| O["Result: Timeout"]
+```
+
+Rules in this module:
+
+1. If the caller cancelled, propagate. The caller has priority, even if the timeout also fired.
+2. Else, if the timeout source fired, return `Timeout`.
+3. Else, do not catch it.
+
+`TaskCanceledException` derives from `OperationCanceledException`. Catch the base type. The exception type does not tell you the reason.
+
+### Client cancellation vs. timeout vs. downstream failure
+
+| | Caller cancellation | Operation timeout | Downstream failure |
+|---|---|---|---|
+| Who decides | The caller | Our code | The carrier or the network |
+| Signal | Caller token | Timeout source | HTTP status or `HttpRequestException` |
+| In this demo | Exception propagates | `Timeout` result | `CarrierUnavailable` or `CarrierError` result |
+| Other items in a batch | All stop | Continue | Continue |
+
+### Waiting for SemaphoreSlim
+
+`WaitAsync(token)` can be cancelled. Then the code has **no** permit.
+
+Correct order: `await gate.WaitAsync(token)`, then `try`, then `gate.Release()` in `finally`.
+
+Incorrect order: `WaitAsync` inside `try`. A cancelled wait still runs `finally`, which releases a permit that was never taken. This can allow too many callers, or throw `SemaphoreFullException`. The demo does not run this incorrect code.
+
+### Queue time vs. carrier time
+
+In this module, the two-second timeout starts **after** the permit is acquired. It measures only the carrier operation. A request can wait 2.5 seconds in the queue and still succeed.
+
+A production system often also needs:
+
+- An **end-to-end deadline** for the whole request, including queue time and all steps
+- A separate **limit on queue waiting**
+
+**Timeout budget** — Give each step less time than the total that remains. For example, if the caller waits five seconds, queue time plus carrier time plus response work must fit inside five seconds.
+
+### Partial failures and unexpected exceptions
+
+An **expected** failure, such as HTTP 503 or a timeout, becomes a business result for that item. An **unexpected** exception, such as a programming error, must propagate. Do not catch `Exception` to hide it.
+
+A task can be `RanToCompletion` and still contain a failed business result. A **faulted** task ended with an exception.
+
+| Tasks given to `Task.WhenAll` | Combined task |
+|---|---|
+| All successful | RanToCompletion |
+| Success and cancellation | Canceled |
+| Success and failure (faulted) | Faulted |
+| Failure (faulted) and cancellation | Faulted |
+
+Here, "failure" means a faulted task. A task that returns a failure **result** counts as successful.
+
+### Source code
+
+- [CancellationAndTimeouts.cs](../demos/M05/CancellationAndTimeouts.cs)
+- [CarrierMock.Api](../src/CarrierMock.Api/Program.cs)
+
+### Run the demonstration
+
+Run all commands from the repository root.
+
+Window 1 — mock service:
+
+```powershell
+dotnet run -c Release --project src/CarrierMock.Api --no-launch-profile -- --urls http://localhost:5002
+```
+
+Window 2 — demonstration:
+
+```powershell
+dotnet run -c Release --file demos/M05/CancellationAndTimeouts.cs
+$LASTEXITCODE
+```
+
+The run takes a few seconds, plus build time on the first run. Run it once before class. `Ctrl+C` cancels the whole demonstration, and the exit code is not 0.
+
+### Four-minute instructor walkthrough
+
+| Minute | Action |
+|---|---|
+| 0–1 | Run the demo. Open `CallCarrierAsync`. Show the two sources, the linked token and the `catch` filter. |
+| 1–2 | Scenario 01: compare task status with business result. |
+| 2–3 | Scenarios 02 and 03: open `CallWithGateAsync`. Ask where the permit is taken and released. Show the permit counts. |
+| 3–4 | Scenario 04: compare queue time with carrier time. Ask what would happen if the timeout started before `WaitAsync`. |
+
+### Expected observations
+
+| Scenario | Observation | Carrier calls | Final permits |
+|---|---|---:|---:|
+| 01 Partial failure | Success (about 500 ms), `CarrierUnavailable` (about 500 ms), `Timeout` (about 2,000 ms). The combined task is `RanToCompletion`. | 3 | — |
+| 02 Cancel during HTTP | `TaskCanceledException`, classified as caller cancellation. The mock becomes idle. | 1 | 1 |
+| 03 Cancel while waiting | `OperationCanceledException`. No HTTP call. Count stays 0 while the controller holds the permit. | 0 | 1 |
+| 04 Timeout boundary | Queue about 2,500 ms, carrier about 500 ms, total about 3,000 ms. Success. | 1 | 1 |
+
+Times differ between computers. The program checks outcomes, call counts and permit counts.
+
+### Discussion questions
+
+1. Does cancellation automatically stop a running thread?
+2. What is the difference between `CancellationToken` and `CancellationTokenSource`?
+3. Why should a method accept `CancellationToken` instead of `CancellationTokenSource`?
+4. What happens when a downstream method ignores cancellation?
+5. Why do we need linked cancellation tokens?
+6. Why can cancellation and timeout produce similar exceptions?
+7. How can we identify the cancellation source?
+8. Should a carrier timeout cancel the entire batch?
+9. Should client cancellation stop the entire batch?
+10. What happens if cancellation occurs while waiting for a semaphore permit?
+11. Why must `WaitAsync` execute before the protected `try`/`finally` block?
+12. Why should a carrier operation timeout start after semaphore acquisition in this lab?
+13. Does cancelling an HTTP request guarantee that the remote service stops processing it?
+14. Can `Task.WhenAll` complete successfully when one business operation returns a failure result?
+15. What happens when `Task.WhenAll` receives both faulted and cancelled tasks?
+16. Why is an end-to-end deadline different from a per-operation timeout?
+17. What happens to an already completed database transaction when its caller cancels?
+
+### Instructor answer key
+
+1. **No.** Cancellation is cooperative. The code must observe the token.
+2. The source owns the decision to cancel. The token communicates it.
+3. The method only needs to observe the signal. With a token, it cannot cancel work that belongs to its caller.
+4. It continues. The caller may have to wait, and resources stay in use.
+5. To react to more than one reason, such as the caller or a timeout, with one token.
+6. Both use the same cancellation mechanism. Both raise `OperationCanceledException` or `TaskCanceledException`.
+7. Check the original tokens or sources. In this lab, check the caller first.
+8. **No.** It produces an individual `Timeout` result. Other carriers continue.
+9. **Yes.** Nobody needs the results. Pass the caller token to every item.
+10. The wait ends with an exception. No permit is taken, so none must be released.
+11. Only a successful wait gives a permit. `finally` must release only what was acquired.
+12. The lab timeout describes carrier time. Queue time is a separate measurement.
+13. **No.** The remote service may not notice, or may ignore it. Work may continue and have side effects.
+14. **Yes.** The task succeeds and returns a failure result.
+15. The combined task is **faulted**. Faulted takes precedence over cancelled.
+16. The deadline covers the whole request. A per-operation timeout covers one step. Several steps within their limits can still exceed the deadline.
+17. It stays committed. Cancellation is not rollback. Correct it with a separate business action if necessary.
+
+### L5 Staff Engineer considerations
+
+- **Observability** — Count caller cancellations, timeouts and downstream failures separately. Record queue time and carrier time.
+- **Ownership** — The code that creates a `CancellationTokenSource` decides when to cancel and disposes it.
+- **Side effects** — After a timeout on a write operation, the result is unknown. Design for idempotency before you repeat it.
+
+### Optional instructor reading
+
+- `ShipmentTracking.Api` uses one linked source with `CancelAfter`. This demo uses a separate timeout source. Both patterns can classify correctly if the caller token is checked.
+- `HttpClient.Timeout` also raises `TaskCanceledException`, with an inner `TimeoutException`. This demo disables it to keep one timeout owner.
+- A cancelled database commit can leave the outcome unknown to the client. Verify the state instead of assuming rollback.
+- Retry policies and distributed cancellation are outside this course day.

@@ -70,6 +70,17 @@ dotnet run -c Release --file demos/M04/BoundedConcurrency.cs
 
 See the [M04 lab section](labs/day-01.md) and the [demo source](demos/M04/BoundedConcurrency.cs).
 
+## M05 demo — Cancellation and timeouts
+
+Start the mock in one terminal. Run the demo in a second terminal. No other client may use the mock during the run.
+
+```powershell
+dotnet run -c Release --project src/CarrierMock.Api --no-launch-profile -- --urls http://localhost:5002
+dotnet run -c Release --file demos/M05/CancellationAndTimeouts.cs
+```
+
+See the [M05 lab section](labs/day-01.md) and the [demo source](demos/M05/CancellationAndTimeouts.cs).
+
 ## Later work
 
-The concurrent endpoint, shared gate, parallel pricing and the M05–M10 demos are later exercises.
+The concurrent endpoint, shared gate, parallel pricing and the M06–M10 demos are later exercises.
