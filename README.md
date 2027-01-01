@@ -47,6 +47,18 @@ dotnet run -c Release --no-build --project src/ShipmentTracking.Api --no-launch-
 
 See the [M02 lab section](labs/day-01.md), the [endpoints](src/ShipmentTracking.Api/M02Endpoints.cs) and the [script](demos/M02/CompareBlockingAndAsync.ps1). The blocking endpoint is an anti-pattern for teaching only.
 
+## M03 demos — Task coordination
+
+Start the mock in one terminal for `WhenAll.cs`. The second demo needs no API.
+
+```powershell
+dotnet run -c Release --project src/CarrierMock.Api --no-launch-profile -- --urls http://localhost:5002
+dotnet run -c Release --file demos/M03/WhenAll.cs
+dotnet run -c Release --file demos/M03/WhenAnyAndWhenEach.cs
+```
+
+See the [M03 lab section](labs/day-01.md), [WhenAll.cs](demos/M03/WhenAll.cs) and [WhenAnyAndWhenEach.cs](demos/M03/WhenAnyAndWhenEach.cs).
+
 ## Later work
 
-The concurrent endpoint, shared gate, parallel pricing and the M03–M10 demos are later exercises.
+The concurrent endpoint, shared gate, parallel pricing and the M04–M10 demos are later exercises.

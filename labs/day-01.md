@@ -352,3 +352,217 @@ If the mock is stopped on Windows, both endpoints can return 504 instead of 502.
 - **Timeout ownership** — Keep one clear timeout policy. Here, a linked token controls the call and the `HttpClient` timeout is disabled.
 - **Cancellation** — Pass the token through every I/O step. Keep client cancellation separate from timeouts in logs and alerts.
 - **Anti-pattern endpoints** — The blocking endpoint is for teaching. Do not deploy it to a production service.
+
+## M03 — Task coordination
+
+### Learning objectives
+
+After this module, you can:
+
+- Start several asynchronous operations and await them correctly.
+- Choose between `Task.WhenAll`, `Task.WhenAny` and `Task.WhenEach`.
+- Find every exception when more than one task fails.
+- Explain the difference between input order and completion order.
+- Explain why task coordination is not concurrency control.
+
+### Teaching plan (20 minutes)
+
+| Minutes | Topic |
+|---|---|
+| 3 | Sequential await vs. concurrent execution |
+| 4 | `Task.WhenAll` |
+| 3 | `Task.WhenAny` |
+| 3 | `Task.WhenEach` |
+| 5 | Instructor demonstrations |
+| 2 | L5 engineering discussion |
+
+### Business scenario
+
+A logistics screen asks several carriers for tracking data. Some carriers answer and some fail. The team must choose when to react:
+
+- After all answers arrive, for a complete report.
+- After the first answer, for an early decision.
+- After each answer, for a screen that updates step by step.
+
+### Prerequisites
+
+- M01 and M02
+- .NET 10 SDK and Windows PowerShell 5.1 or later
+- A free port 5002 for the `WhenAll` demonstration
+
+### Sequential await vs. concurrent execution
+
+- **Sequential** — Call, await, then call again. The second operation starts after the first one completes.
+- **Concurrent** — Call all operations first and keep the tasks. Then await them. The waiting periods overlap.
+
+The important point is **when the operation starts**. Calling an `async` method normally returns a task that is already running. The later `await` only observes it.
+
+### Task.WhenAll
+
+- Returns `Task`, or `Task<TResult[]>` for `Task<TResult>` inputs.
+- Completes when **all** supplied tasks complete. One failure does not end the wait early.
+- Does not start tasks. It coordinates the tasks that you give it. If you give it a lazy LINQ sequence, such as `ids.Select(TrackAsync)`, reading the sequence calls `TrackAsync`. This starts the operations.
+- For successful `Task<TResult>` inputs, the result array keeps the **input order**.
+
+### Task.WhenAny
+
+- Returns `Task<Task>` or `Task<Task<TResult>>`.
+- The outer task completes successfully when any one supplied task completes.
+- The winner can be successful, faulted or cancelled. Await it to get its result or exception.
+- The other tasks continue. Observe them, or cancel them explicitly. M05 covers cancellation.
+
+### Task.WhenEach
+
+- Returns `IAsyncEnumerable<Task>` or `IAsyncEnumerable<Task<TResult>>`. Use `await foreach`.
+- Gives you each task after it completes, normally in **completion order**.
+- The loop does not throw because a task failed. The `await` of that task throws. Put `try`/`catch` inside the loop to continue.
+- Tasks that are already complete have no guaranteed relative order.
+
+### Exception aggregation
+
+A faulted `WhenAll` task stores all the exceptions in `Exception`, which is an `AggregateException`. `await` normally throws only one of them. To see every failure, keep the combined task in a variable and read `Exception.InnerExceptions`, or check each task.
+
+| Supplied tasks | Combined `WhenAll` task |
+|---|---|
+| At least one is faulted | Faulted |
+| None is faulted, and at least one is cancelled | Cancelled |
+| All succeed | RanToCompletion |
+
+### Input order vs. completion order
+
+**Input order** is the order in which you supply the tasks. **Completion order** is the order in which they finish. In the second demonstration, the input order is A, B, C. The usual completion order is B, C, A.
+
+### Comparison
+
+| Question | `WhenAll` | `WhenAny` | `WhenEach` |
+|---|---|---|---|
+| Return type | `Task` / `Task<TResult[]>` | `Task<Task>` / `Task<Task<TResult>>` | `IAsyncEnumerable<Task>` / `IAsyncEnumerable<Task<TResult>>` |
+| Completion | After all tasks | After the first task | Gives each task as it completes |
+| Result ordering | Input order (successful results) | One winner | Completion order |
+| Exceptions | Combined task is faulted and stores all of them | Outer task succeeds; await the winner | Await each task |
+| Cancellation | Combined task is cancelled if none faulted and one or more are cancelled | Winner can be a cancelled task | Can give cancelled tasks |
+| Cancels the other work? | No | No | No |
+| Limits concurrency? | No | No | No |
+
+### Diagram
+
+```mermaid
+flowchart TD
+    S[Start the operations] --> T[Tasks in progress]
+    T --> All["Task.WhenAll: wait for all"]
+    T --> Any["Task.WhenAny: wait for the first"]
+    T --> Each["Task.WhenEach: take each as it completes"]
+    All --> R1["One combined result, or a faulted or cancelled task"]
+    Any --> R2["Await the winner, then handle the remaining tasks"]
+    Each --> R3["Await each task in a loop"]
+```
+
+### Source code
+
+- [WhenAll.cs](../demos/M03/WhenAll.cs) — three HTTP calls, two of them fail
+- [WhenAnyAndWhenEach.cs](../demos/M03/WhenAnyAndWhenEach.cs) — simulated operations, no API needed
+
+### Run the demonstrations
+
+Run all commands from the repository root.
+
+Window 1 — mock service, needed only for `WhenAll.cs`:
+
+```powershell
+dotnet run -c Release --project src/CarrierMock.Api --no-launch-profile -- --urls http://localhost:5002
+```
+
+Window 2 — demonstrations:
+
+```powershell
+dotnet run -c Release --file demos/M03/WhenAll.cs
+$LASTEXITCODE
+dotnet run -c Release --file demos/M03/WhenAnyAndWhenEach.cs
+$LASTEXITCODE
+```
+
+Exit code `0` means that the expected behavior was observed. This includes the intentional failures. Run both files once before class, because the first run builds them.
+
+### Expected observations
+
+These are samples from a local run. Your times will be different.
+
+`WhenAll.cs`:
+
+```text
+Carrier A: RanToCompletion
+Carrier B: Faulted, HTTP 503
+Carrier C: Faulted, HTTP 503
+Combined task status: Faulted
+Exception seen by await: HttpRequestException
+Aggregated exception count: 2
+Carrier A result: {"shipmentId":"SHP-0001","carrier":"A","status":"InTransit"}
+Total elapsed: 518 ms
+PASS: the two HTTP 503 failures were expected.
+```
+
+`WhenAnyAndWhenEach.cs`:
+
+```text
+Part A: Task.WhenAny
+Outer task status: RanToCompletion
+First completed: Task B, status Faulted, after 217 ms
+Operations still incomplete: 2
+  Task B: failure - Simulated failure in Task B.
+  Task A: success
+  Task C: success
+
+Part B: Task.WhenEach
+  1. Task B after 216 ms: failure - Simulated failure in Task B.
+  2. Task C after 513 ms: success
+  3. Task A after 1010 ms: success
+Completion order: Task B, Task C, Task A
+
+PASS: all operations were observed, including the expected failures.
+```
+
+In Part A, the program observes the remaining tasks in the order A, C. This is the order of the code, not the completion order. The usual completion order is not a runtime guarantee. If timing changes it, the program prints a note.
+
+### Five-minute instructor walkthrough
+
+| Minute | Action |
+|---|---|
+| 0–1 | Open `WhenAll.cs`. Ask: "Where do the three calls start?" Ask the class to predict the exception count seen by `await`. |
+| 1–2 | Run it. Compare the individual statuses, the combined status and `Exception.InnerExceptions`. |
+| 2–3 | Open Part A of `WhenAnyAndWhenEach.cs`. Show the two `await` expressions. Point to the remaining tasks. |
+| 3–4 | Run the file. Show that the winner failed and that the other tasks still completed. |
+| 4–5 | Show Part B. Compare input order with completion order. Ask which API gives a concurrency limit: none of them. |
+
+### Discussion questions
+
+1. Does `Task.WhenAll` start new threads?
+2. Does `Task.WhenAll` automatically start every task?
+3. Does `Task.WhenAll` stop when one operation fails?
+4. Why can `await` expose one exception while the combined task contains multiple exceptions?
+5. Why does `Task.WhenAny` require two `await` expressions to retrieve the winning result?
+6. Is the first completed task always successful?
+7. Does `Task.WhenAny` cancel remaining operations?
+8. What is the difference between input order and completion order?
+9. When should we prefer `Task.WhenEach`?
+10. What happens if we create 100,000 HTTP operations and pass them to `Task.WhenAll`?
+
+### Instructor answer key
+
+1. **No.** Task coordination does not need dedicated threads. It registers for the completion of the supplied tasks.
+2. **No.** It coordinates the supplied tasks. Calling an `async` method normally starts the operation. Reading a lazy LINQ sequence can call these methods while `WhenAll` consumes it. A cold task made with `new Task(...)` is not started by `WhenAll`.
+3. **No.** It waits until all supplied tasks complete. Then the combined task is faulted if any task faulted.
+4. The combined task stores the exceptions of all faulted tasks. `await` is designed to throw one original exception. Do not depend on which one it is.
+5. The first `await` waits for the outer task and returns the completed task. The second `await` gets the result or exception from that task.
+6. **No.** It can be successful, faulted or cancelled. In the demonstration, it fails.
+7. **No.** The remaining operations continue unless you cancel them explicitly.
+8. Input order is the order you supplied. Completion order is the order of finishing. `WhenAll<TResult>` keeps input order in its result array. `WhenEach` follows completion.
+9. When you can process each result as soon as it is ready, for example to update a screen or to start the next step. It also avoids a manual `WhenAny` loop.
+10. `WhenAll` does not limit them. If all calls start at once, possible results are high memory use, many connections, port exhaustion, timeouts and an overloaded server. You see the combined result only at the end. Use bounded concurrency. M04 shows how.
+
+### L5 Staff Engineer considerations
+
+- **Failure policy** — Decide before coding: fail the whole request, or return partial results. Then log every failure, not only the one that `await` throws.
+- **Abandoned work** — After `WhenAny`, the losing calls still use connections and carrier capacity. Own every task that you start.
+- **Timeouts with `WhenAny`** — Racing a task against `Task.Delay` does not stop the slow operation. Prefer cancellation tokens or `WaitAsync`, and check what really stops. M05 covers this.
+- **Concurrency limits** — None of the three APIs gives bounded concurrency by itself. Limit the work where it starts.
+- **EF Core** — Do not run several operations at the same time on one `DbContext` instance. Await each operation before you start another, or use separate `DbContext` instances where appropriate.
