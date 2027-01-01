@@ -116,6 +116,20 @@ dotnet run -c Release --no-build --project src/ShipmentTracking.Api --no-launch-
 
 See the [LAB01 guide](labs/LAB01/README.md), the [endpoints](src/ShipmentTracking.Api/TrackingEndpoints.cs) and the [validation script](labs/LAB01/Validate-Lab01.ps1).
 
+## Day 2
+
+Day 2 covers CPU parallelism and thread safety. The [Day 2 lab guide](labs/day-02.md) now contains M06 only.
+
+### M06 demo — Threads and task scheduling
+
+No API is needed. Run from the repository root.
+
+```powershell
+dotnet run -c Release --file demos/M06/ThreadsAndScheduling.cs
+```
+
+See the [M06 lab section](labs/day-02.md) and the [demo source](demos/M06/ThreadsAndScheduling.cs).
+
 ## Later work
 
-Parallel pricing and the M06–M10 demos are later exercises.
+Parallel pricing and the M07–M10 demos are later exercises.
