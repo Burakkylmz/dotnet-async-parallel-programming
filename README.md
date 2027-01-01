@@ -118,7 +118,7 @@ See the [LAB01 guide](labs/LAB01/README.md), the [endpoints](src/ShipmentTrackin
 
 ## Day 2
 
-Day 2 covers CPU parallelism and thread safety. The [Day 2 lab guide](labs/day-02.md) now contains M06 to M09.
+Day 2 covers CPU parallelism and thread safety. The [Day 2 lab guide](labs/day-02.md) now contains M06 to M10.
 
 ### M06 demo — Threads and task scheduling
 
@@ -160,6 +160,34 @@ dotnet run -c Release --file demos/M09/ThreadSafetyAndDeadlocks.cs
 
 See the [M09 lab section](labs/day-02.md#m09--thread-safety-and-deadlocks) and the [demo source](demos/M09/ThreadSafetyAndDeadlocks.cs).
 
+### M10 demo — Performance and production considerations
+
+Prepare the benchmark before the class. It takes about a minute.
+
+```powershell
+dotnet run -c Release --project benchmarks/Benchmark
+```
+
+Build, start each API in its own terminal, then run the HTTP load in a third terminal.
+
+```powershell
+dotnet build -c Release -m:1
+dotnet run -c Release --no-build --project src/CarrierMock.Api --no-launch-profile -- --urls http://localhost:5002
+dotnet run -c Release --no-build --project src/ShipmentTracking.Api --no-launch-profile -- --urls http://localhost:5001
+dotnet run -c Release --file demos/M10/BlockingVsAsyncLoad.cs
+```
+
+The load demo returns exit code 1 if any request fails. The blocking endpoint can cause this.
+
+Optional, only if `dotnet-counters` is already installed. Monitor the Tracking API process while the demo runs with `-- --long`:
+
+```powershell
+dotnet-counters ps
+dotnet-counters monitor --process-id <ShipmentTracking.Api PID> --counters System.Runtime --refresh-interval 1
+```
+
+See the [M10 lab section](labs/day-02.md#m10--performance-and-production-considerations), the [demo source](demos/M10/BlockingVsAsyncLoad.cs) and the [benchmark](benchmarks/Benchmark/Program.cs).
+
 ## Later work
 
-The parallel pricing lab (LAB02) and the M10 demo are later exercises.
+The parallel pricing lab (LAB02) is a later exercise.

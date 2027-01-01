@@ -928,3 +928,305 @@ More points for discussion:
 - **`ConcurrentBag`** — It keeps per-thread lists and takes from other threads when its own list is empty. It is useful for object reuse by the same threads, not as a general replacement for a list.
 - **Producer and consumer** — For asynchronous producer and consumer work, `System.Threading.Channels` is often a better choice than polling a `ConcurrentQueue`.
 - **Recovery** — A production design can use a database unique constraint, an idempotency key and a stored status. These are outside this demo.
+
+## M10 — Performance and Production Considerations
+
+### Learning objectives
+
+After this module, you can:
+
+- Define what a time measurement includes and excludes.
+- Read a BenchmarkDotNet result table.
+- Separate method performance from system performance.
+- Compare HTTP latency and throughput under concurrent load.
+- Tell possible ThreadPool starvation apart from CPU saturation.
+
+### Teaching plan (20 minutes)
+
+| Minutes | Topic |
+|---|---|
+| 4 | `Stopwatch` and measurement pitfalls |
+| 5 | Prepared BenchmarkDotNet results |
+| 7 | Blocking vs. async under concurrent load |
+| 2 | ASP.NET Core production considerations |
+| 2 | L5 engineering discussion |
+
+### Connection to earlier modules
+
+| Module | Used here |
+|---|---|
+| [M02](day-01.md) | The blocking and async endpoints, and ThreadPool starvation |
+| [M04](day-01.md) | Bounded concurrency for the load |
+| [M06](#m06--threads-and-task-scheduling) | Workers, processors and scheduling |
+| [M08](#m08--cpu-parallelism) | `Parallel.For`, speedup and degree of parallelism |
+
+### Prerequisites
+
+- The modules above
+- .NET 10 SDK and Windows PowerShell 5.1 or later
+- Free ports 5001 and 5002
+- Optional: `dotnet-counters`
+
+### Measurement boundaries
+
+A time has meaning only if you know what is inside it.
+
+```text
+generate data | warm-up | START -> allocate results + calculate -> STOP | check | print
+```
+
+Common mistakes:
+
+- Measuring the first execution, which includes JIT compilation and other start-up work
+- Timing data generation, console output or result checks
+- Timing a lazy query that never runs
+- Measuring a Debug build, or measuring with a debugger attached
+- Drawing a conclusion from one run
+- Comparing different workloads
+- Running other heavy programs during the measurement
+
+| | `Stopwatch` | BenchmarkDotNet |
+|---|---|---|
+| Good for | A whole workflow, such as a batch or an HTTP call | Comparing methods |
+| Warm-up and repetition | You design them | Managed by the tool |
+| Statistics | You calculate them | Reported |
+| Memory | Not included | `MemoryDiagnoser` |
+| Process | Your process | Separate processes, Release build |
+
+### Benchmark project
+
+Source: [Program.cs](../benchmarks/Benchmark/Program.cs). It uses [Pricing.cs](../src/ShipmentPricing.Core/Pricing.cs).
+
+- `Sequential` is the **baseline**.
+- `ParallelFor` is local to the benchmark. LAB02 will build the application version.
+- Both price 10,000 shipments against 2,000 routes and return all results. Result allocation is measured. Data generation is not.
+- `Verify` compares all results before any measurement. A difference stops the program.
+- `[MemoryDiagnoser]` reports allocations.
+
+Prepare the results **before** the class:
+
+```powershell
+dotnet run -c Release --project benchmarks/Benchmark
+```
+
+### Prepared benchmark results
+
+Environment of this sample: BenchmarkDotNet 0.15.8, Windows 11, AMD Ryzen 7 7445HS (6 physical, 12 logical processors), .NET SDK 10.0.405, .NET 10.0.16, degree of parallelism 4, **DefaultJob**. The run took about one minute.
+
+| Method | Mean | Error | StdDev | Ratio | Allocated |
+|---|---|---|---|---|---|
+| `Sequential` | 463.1 ms | 9.11 ms | 18.60 ms | 1.00 | 468.91 KB |
+| `ParallelFor` | 149.9 ms | 2.86 ms | 3.17 ms | 0.32 | 470.9 KB |
+
+Measurements used after outlier handling: 51 for `Sequential` and 19 for `ParallelFor`. One `ParallelFor` outlier was removed.
+
+These numbers describe one computer. Your numbers will differ.
+
+| Column | Meaning |
+|---|---|
+| Mean | Average time of one operation |
+| Error | Half of the 99.9% confidence interval of the mean |
+| StdDev | How much the measurements spread around the mean |
+| Ratio | Time compared with the baseline. Below 1 is faster. |
+| Allocated | Managed memory allocated in one operation |
+
+- **Ratio and speedup** are opposites. Speedup = 463.1 / 149.9 = **3.09x**. The ratio is 149.9 / 463.1 = **0.32**.
+- **Allocated** is not the peak memory of the process. It counts allocations, including memory that the GC can free soon. Here both methods are close, which fits with allocations on worker threads being counted.
+- M08 measured 2,000 shipments with `Stopwatch`. Do not compare those times with this table.
+
+### ThreadPool starvation
+
+**ThreadPool starvation** means that work waits in queues because there are not enough free workers. A common cause is blocking: `.Result` or `.Wait()` keeps a worker while it does nothing useful. The pool adds workers, but this takes time.
+
+```mermaid
+flowchart LR
+    R[New requests] --> Q[ThreadPool queue: pending work]
+    HC[HTTP response arrives] --> Q
+    Q -.waits for a free worker.-> W
+    subgraph W[ThreadPool workers]
+        W1[Blocked on .Result]
+        W2[Blocked on .Result]
+        W3[Blocked on .Result]
+    end
+```
+
+The blocked workers wait for work that is itself waiting in the queue.
+
+| | CPU saturation | ThreadPool starvation |
+|---|---|---|
+| Processors | Busy | Often mostly idle |
+| Queue | Work waits for CPU time | Work waits for a free worker |
+| Typical cause | Too much calculation | Blocking on I/O or locks |
+| Typical fix | Less work, better algorithm, limits, more capacity | Remove the blocking |
+
+Async code does not prevent CPU saturation. It does not prevent overload of a downstream service either.
+
+### Latency and throughput
+
+- **Latency** — Time for one request. **Throughput** — Requests completed in one second.
+- **Average** — Hides slow requests.
+- **P50** — Half of the samples are at or below this value.
+- **P95** — 95% of the samples are at or below this value.
+- **Max** — The slowest sample.
+
+The demo uses the **nearest-rank** method: sort the samples and take position `ceil(p × n / 100)`.
+
+96 requests are a small sample. It is not a production SLA. An SLA needs realistic traffic, a long period and agreed error rules.
+
+### HTTP load demonstration
+
+Sources: [BlockingVsAsyncLoad.cs](../demos/M10/BlockingVsAsyncLoad.cs) and [M02Endpoints.cs](../src/ShipmentTracking.Api/M02Endpoints.cs). Traffic stays on the local APIs.
+
+Build, then start each API in its own terminal:
+
+```powershell
+dotnet build -c Release -m:1
+dotnet run -c Release --no-build --project src/CarrierMock.Api --no-launch-profile -- --urls http://localhost:5002
+dotnet run -c Release --no-build --project src/ShipmentTracking.Api --no-launch-profile -- --urls http://localhost:5001
+```
+
+Run the load in a third terminal:
+
+```powershell
+dotnet run -c Release --file demos/M10/BlockingVsAsyncLoad.cs
+dotnet run -c Release --file demos/M10/BlockingVsAsyncLoad.cs -- --reverse
+```
+
+Options: `--mode blocking|async|both`, `--reverse` (async first) and `--long` (960 requests, for runtime counters).
+
+Default load: 96 requests for each endpoint, at most 24 at the same time. The carrier answers after 500 ms.
+
+- **Total elapsed** — From scheduling the first request to the end of the last one.
+- **Latency** — From the start of one HTTP call until its body is read. Waiting for a load slot is not included. Only successful requests are in the latency table.
+- **Exit code** — `1` if any request fails. For the blocking endpoint this can happen. The table still shows the measurements.
+
+The server gives up after two seconds and returns `504`. The client waits up to ten seconds.
+
+### Expected observations
+
+Do not promise a number. The async endpoint was stable on the sample computer. The blocking endpoint was not.
+
+Samples from the computer above. Latency values are for successful requests only.
+
+| Order and server | Endpoint | OK | Elapsed ms | OK/s | P50 ms | P95 ms | Max ms |
+|---|---|---|---|---|---|---|---|
+| Blocking first, fresh server (3 runs) | blocking | 81–85 of 96 | 6,436–7,447 | 10.9–13.2 | 1,026–2,000 | 3,359–3,902 | 3,867–4,404 |
+| | async | 96 of 96 | 2,042–2,058 | 46.6–47.0 | 509–514 | 515–516 | 515–516 |
+| Async first, fresh server (2 runs) | async | 96 of 96 | 2,061–2,072 | 46.3–46.6 | 512–513 | 518–529 | 519–529 |
+| | blocking | 96 of 96 | 4,393–4,822 | 19.9–21.9 | 1,013–1,018 | 1,532–2,019 | 1,532–2,019 |
+| Warm server, second demo run (1 run) | async | 96 of 96 | 2,052 | 46.8 | 511 | 515 | 516 |
+| | blocking | 96 of 96 | 2,033 | 47.2 | 502 | 517 | 517 |
+| `--long`, one run each | blocking | 960 of 960 | 24,347 | 39.4 | 513 | 1,357 | 2,379 |
+| | async | 960 of 960 | 20,425 | 47.0 | 511 | 516 | 534 |
+
+- Across 12 runs on a fresh server with blocking first, 10 had failures. The number of failures was from 0 to 26 of 96.
+- In some runs the mock received fewer than 96 calls. Those requests reached the two-second limit before they called the carrier.
+- The order matters. An earlier scenario warms the server and can leave more workers in the pool. On a warm server, the blocking endpoint can look the same as the async endpoint. **Restart the Tracking API** for a fair comparison.
+- In the long run, the blocking endpoint improved as the pool adapted, but its P95 stayed much higher.
+- 24 calls of 500 ms allow at most about 48 requests per second. The async endpoint was close to this.
+
+**What we can conclude:** the blocking endpoint showed higher latency, lower throughput and timeouts under this load. This fits with **suspected** ThreadPool starvation. It is not confirmed, because ThreadPool counters were not collected. In the long runs, the server used about 4 seconds of CPU time in more than 20 seconds on 12 processors, so CPU saturation is an unlikely cause.
+
+### Runtime counters (optional)
+
+If `dotnet-counters` is installed, find the **server** process and monitor it while the load runs with `--long`:
+
+```powershell
+dotnet-counters ps
+dotnet-counters monitor --process-id <ShipmentTracking.Api PID> --counters System.Runtime --refresh-interval 1
+```
+
+Do not monitor the load generator. Watch these values together, for the idle state, the blocking load and the async load:
+
+- `dotnet.thread_pool.thread.count`
+- `dotnet.thread_pool.queue.length`
+- `dotnet.thread_pool.work_item.count`
+- `dotnet.process.cpu.time`
+
+A starvation pattern is: a queue that stays above zero, a thread count that keeps growing, low CPU use and slow responses. One of these signals alone is not enough.
+
+### Seven-minute instructor walkthrough
+
+Before the class: build, prepare the benchmark results, and run each file-based demo once. Then restart the Tracking API, so that the server is fresh.
+
+| Minute | Show | Say |
+|---|---|---|
+| 1 | Both M02 methods | "Same carrier call. One line holds a thread." |
+| 2 | `SendAsync` and `Parallel.ForEachAsync` | "24 at a time. This is what one latency sample includes." |
+| 3 | Run the demo | "Predict failures, P50 and P95." |
+| 4 | Both tables and the status lines | "Failed requests are part of the result." |
+| 5 | Run again with `--reverse`, without restart | "The server is now warm. Why did the blocking numbers change?" |
+| 6 | Counters, if available | "Which signal supports our idea?" |
+| 7 | Conclusions and limits | "Suspected is not confirmed." |
+
+In minute 5 the server is already warm, so the blocking endpoint may show no difference at all. If it does not fail in minute 3 either, say so. That is also a result.
+
+### ASP.NET Core production considerations
+
+- Use async all the way for I/O. Do not use `.Result` or `.Wait()` in request code.
+- Set limits: concurrency, timeouts and queue sizes. Async alone does not limit load.
+- A per-request `Parallel.For` multiplies with the number of requests.
+- Monitor latency percentiles, error rate, CPU and ThreadPool signals together.
+- A console benchmark does not predict production throughput.
+- A fixed-concurrency load waits for a response before it sends the next request. Real users do not always wait, so real overload can be worse.
+
+### Discussion questions
+
+**In-Class Discussion**
+
+- **Q1** — If a method becomes three times faster in BenchmarkDotNet, does the complete application become three times faster?
+- **Q2** — If HTTP latency increases while CPU utilization remains low, which resources should we investigate?
+
+**Self-Study and Additional Discussion**
+
+- **Q3** — Why is measuring the first execution often misleading?
+- **Q4** — Why should input generation remain outside the measured workload?
+- **Q5** — When is `Stopwatch` sufficient?
+- **Q6** — What does BenchmarkDotNet provide that a simple `Stopwatch` measurement does not?
+- **Q7** — What is the difference between Mean and StdDev?
+- **Q8** — What is the difference between benchmark ratio and speedup?
+- **Q9** — Does allocated memory represent peak process memory usage?
+- **Q10** — Why can P95 increase while average latency remains acceptable?
+- **Q11** — What runtime signals can indicate ThreadPool starvation?
+- **Q12** — How does CPU saturation differ from ThreadPool starvation?
+- **Q13** — Why can executing blocking code first affect the following async measurements?
+- **Q14** — Why does wrapping CPU work in `Task.Run` not create additional CPU capacity in ASP.NET Core?
+- **Q15** — What happens when many web requests independently start CPU-intensive parallel loops?
+- **Q16** — Why is a successful console benchmark insufficient evidence for a production deployment decision?
+
+### Instructor answer key
+
+1. No. Only the time spent in that method gets shorter. I/O, queues and other code stay the same. Amdahl's Law applies.
+2. Blocked ThreadPool workers, connection pools, locks and semaphores, downstream services, database calls and timeouts.
+3. It includes JIT compilation, loading, new connections and cold caches.
+4. It is not the work that you want to compare, and it can hide the difference.
+5. For a clear, longer workflow where you need an approximate duration, with repeated runs and a stated boundary.
+6. Warm-up, many measurements, separate processes, outlier handling, statistics and allocation data.
+7. Mean is the average. StdDev is the spread of the measurements.
+8. Ratio is new time divided by baseline time. Speedup is baseline time divided by new time.
+9. No. It is the amount allocated per operation, not the memory held at one moment.
+10. A small group of requests can become much slower while most stay fast. The average changes little.
+11. A growing thread count, a queue that stays above zero, slow or timed-out work and low CPU use, seen together over time.
+12. With saturation, processors are busy. With starvation, workers are blocked or missing while processors can be idle.
+13. The pool can have added workers, and code and connections are warm. The state of the server has changed.
+14. It moves work to another worker of the same pool. The processors are the same.
+15. The loops compete for the same processors and pool. Latency rises for all requests.
+16. It does not include real traffic, I/O, shared limits, errors, memory pressure or several instances.
+
+### L5 Staff Engineer considerations
+
+- Write the question and the success rule before you measure, for example "P95 below 800 ms at 24 concurrent requests, with no errors".
+- Report failures next to latency. Latency of successful requests alone can look better than reality.
+- Change one thing at a time, and record the environment.
+- Treat one local run as a lead for investigation, not as a proof.
+- Prefer removing blocking over raising ThreadPool minimums.
+
+**L5 question (2 minutes):** P95 rose after a release, but average latency and CPU did not. What do you check first, and what evidence would change your decision?
+
+### Optional instructor reading
+
+- **Shorter benchmark job** — `dotnet run -c Release --project benchmarks/Benchmark -- --job short` is faster. It uses only three measured iterations, so the uncertainty is much larger. In one sample, the Error of `Sequential` was 1,337 ms for a mean of 507 ms. Do not present it as a production benchmark.
+- **Installing the tool** — `dotnet tool install --global dotnet-counters`. This changes your user tool setup. Do it only if your environment allows it.
+- **Counter display** — On the runtime used here, the thread count and queue length are published as counter instruments. A tool can then show the change in each interval instead of the current value. Check the label in your tool version. `work_item.count` counts completed work items. It is not requests per second.
+- **More signals** — `dotnet.gc.pause.time`, `dotnet.gc.heap.total_allocated` and `dotnet.monitor.lock_contentions` can help to exclude other causes.
+- **Open and closed load** — The demo is a closed model: a fixed number of requests in progress. An open model sends requests at a fixed rate and shows queue growth better. Use a proper load-testing tool for that.
