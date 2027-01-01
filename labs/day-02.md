@@ -361,7 +361,7 @@ The best synchronization is often **no sharing**:
 
 - [LAB01](../labs/LAB01/README.md) stores each result at its own index in a preallocated array. See [TrackingEndpoints.cs](../src/ShipmentTracking.Api/TrackingEndpoints.cs). A `List<T>` is not safe for concurrent `Add` calls.
 - In M06, each task returned its own result.
-- LAB02 will price shipments in parallel. Store each price at its index, and count completed shipments with `Interlocked`.
+- [LAB02](LAB02/README.md) prices shipments in parallel and stores each price at its index. A separate exercise counts completed shipments with `Interlocked`.
 
 ### Demonstration
 
@@ -1032,7 +1032,10 @@ These numbers describe one computer. Your numbers will differ.
 | Ratio | Time compared with the baseline. Below 1 is faster. |
 | Allocated | Managed memory allocated in one operation |
 
-- **Ratio and speedup** are opposites. Speedup = 463.1 / 149.9 = **3.09x**. The ratio is 149.9 / 463.1 = **0.32**.
+- **Ratio and speedup** are reciprocals when you calculate both from the same timing values:
+  - Ratio = ParallelTime / SequentialTime = 149.9 / 463.1 = **0.32**
+  - Speedup = SequentialTime / ParallelTime = 463.1 / 149.9 = **3.09x**
+- BenchmarkDotNet calculates `Ratio` from the measurements and rounds it. So 1 / 0.32 = 3.13 is not exactly the speedup from the means.
 - **Allocated** is not the peak memory of the process. It counts allocations, including memory that the GC can free soon. Here both methods are close, which fits with allocations on worker threads being counted.
 - M08 measured 2,000 shipments with `Stopwatch`. Do not compare those times with this table.
 
@@ -1096,6 +1099,8 @@ dotnet run -c Release --file demos/M10/BlockingVsAsyncLoad.cs -- --reverse
 
 Options: `--mode blocking|async|both`, `--reverse` (async first) and `--long` (960 requests, for runtime counters).
 
+In class, run **only the first command**, once. Use the prepared results for other orders.
+
 Default load: 96 requests for each endpoint, at most 24 at the same time. The carrier answers after 500 ms.
 
 - **Total elapsed** — From scheduling the first request to the end of the last one.
@@ -1121,17 +1126,31 @@ Samples from the computer above. Latency values are for successful requests only
 | `--long`, one run each | blocking | 960 of 960 | 24,347 | 39.4 | 513 | 1,357 | 2,379 |
 | | async | 960 of 960 | 20,425 | 47.0 | 511 | 516 | 534 |
 
-- Across 12 runs on a fresh server with blocking first, 10 had failures. The number of failures was from 0 to 26 of 96.
-- In some runs the mock received fewer than 96 calls. Those requests reached the two-second limit before they called the carrier.
-- The order matters. An earlier scenario warms the server and can leave more workers in the pool. On a warm server, the blocking endpoint can look the same as the async endpoint. **Restart the Tracking API** for a fair comparison.
-- In the long run, the blocking endpoint improved as the pool adapted, but its P95 stayed much higher.
-- 24 calls of 500 ms allow at most about 48 requests per second. The async endpoint was close to this.
+#### Measured observations
 
-**What we can conclude:** the blocking endpoint showed higher latency, lower throughput and timeouts under this load. This fits with **suspected** ThreadPool starvation. It is not confirmed, because ThreadPool counters were not collected. In the long runs, the server used about 4 seconds of CPU time in more than 20 seconds on 12 processors, so CPU saturation is an unlikely cause.
+- In several fresh-server runs, blocking requests had higher latency and timeouts. In the three runs in the table, blocking had P50 1,026–2,000 ms, P95 3,359–3,902 ms, 10.9–13.2 successful requests per second and 11–15 failures of 96. Async had P50 509–514 ms, P95 515–516 ms, 46.6–47.0 requests per second and no failures.
+- Across 12 fresh-server runs with blocking first, 10 had failures, from 0 to 26 of 96.
+- In some runs, the mock received fewer than 96 calls.
+- On a warm server (1 run), blocking had no failures, P50 502 ms, P95 517 ms and 47.2 requests per second.
+- In the `--long` runs, all requests succeeded. Blocking had P50 513 ms, P95 1,357 ms and 39.4 requests per second. Async had P50 511 ms, P95 516 ms and 47.0 requests per second.
+- CPU time was measured only in these successful `--long` runs: about 4 seconds in more than 20 seconds, on 12 processors.
+- 24 calls of 500 ms allow at most about 48 requests per second.
+
+#### Possible explanations (not proven)
+
+- Blocked workers may delay queued work, so some requests reach the two-second limit, possibly before they call the carrier.
+- ThreadPool adaptation may explain the difference between fresh and warm servers. An earlier scenario can leave more workers in the pool. The available measurements do not prove this.
+- Other warm-up effects, such as compiled code and open connections, may also play a part.
+
+#### Confirmed root cause
+
+**None.** ThreadPool starvation is **suspected and not confirmed**, because ThreadPool counters were not collected. The CPU measurements come from successful runs, so they **cannot rule out CPU saturation** during the failing runs.
+
+Because the server state affects the result, **restart the Tracking API** for a fair comparison.
 
 ### Runtime counters (optional)
 
-If `dotnet-counters` is installed, find the **server** process and monitor it while the load runs with `--long`:
+This is optional. If `dotnet-counters` is installed, find the **server** process and monitor it. In class, watch it during the one live run, which gives only a few samples. Use `--long` for a longer study outside the 20-minute module:
 
 ```powershell
 dotnet-counters ps
@@ -1149,19 +1168,25 @@ A starvation pattern is: a queue that stays above zero, a thread count that keep
 
 ### Seven-minute instructor walkthrough
 
-Before the class: build, prepare the benchmark results, and run each file-based demo once. Then restart the Tracking API, so that the server is fresh.
+**Before the class**
+
+1. Build, and prepare the benchmark results.
+2. Open the terminals: mock, Tracking API and load. Add a counter terminal only if you will use `dotnet-counters`.
+3. Start both APIs and run the load demo once, so that it is compiled.
+4. Restart the Tracking API, so that the server is fresh. Keep both APIs running.
+5. Keep the [expected observations](#expected-observations) table open.
 
 | Minute | Show | Say |
 |---|---|---|
 | 1 | Both M02 methods | "Same carrier call. One line holds a thread." |
 | 2 | `SendAsync` and `Parallel.ForEachAsync` | "24 at a time. This is what one latency sample includes." |
-| 3 | Run the demo | "Predict failures, P50 and P95." |
-| 4 | Both tables and the status lines | "Failed requests are part of the result." |
-| 5 | Run again with `--reverse`, without restart | "The server is now warm. Why did the blocking numbers change?" |
-| 6 | Counters, if available | "Which signal supports our idea?" |
+| 3 | Run the demo once | "Predict failures, P50 and P95." |
+| 4 | Both live tables and the status lines | "Failed requests are part of the result." |
+| 5 | Prepared rows: async first, and warm server | "Order and server state can change the result." |
+| 6 | Prepared `--long` rows. Counters only if they are already running. | "Which signal is missing to confirm our idea?" |
 | 7 | Conclusions and limits | "Suspected is not confirmed." |
 
-In minute 5 the server is already warm, so the blocking endpoint may show no difference at all. If it does not fail in minute 3 either, say so. That is also a result.
+If the blocking endpoint does not fail in the live run, say so. That is also a result.
 
 ### ASP.NET Core production considerations
 

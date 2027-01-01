@@ -39,6 +39,14 @@ A logistics company has 10,000 shipments and 2,000 routes. For each shipment, it
 - .NET 10 SDK and Windows PowerShell 5.1 or later
 - No API and no open port
 
+**Participant preparation** — Before the lab starts, build the solution in Release mode:
+
+```powershell
+dotnet build -c Release -m:1
+```
+
+The classroom command uses `--no-build`, so it does not build the code for you.
+
 ## Project responsibilities
 
 ```mermaid

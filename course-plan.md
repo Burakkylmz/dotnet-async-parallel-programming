@@ -1,12 +1,14 @@
 # Async, Parallel, and Multithreaded Programming in .NET
 
-**Course plan | Steps 01–05**
+**Course plan**
 
-Step 06 — Local baselines verified. GitHub setup and the classroom rehearsal remain open.
+**Status** — Day 1, Day 2, LAB01 and LAB02 are implemented and their checks have run locally. The classroom rehearsal and checks on classroom computers remain open.
+
+**Authoritative guides** — For detailed schedules and experiments, use the [Day 1 guide](labs/day-01.md), the [Day 2 guide](labs/day-02.md), [LAB01](labs/LAB01/README.md) and [LAB02](labs/LAB02/README.md).
 
 - **Repository** — `dotnet-async-parallel-programming`
 - **Solution** — `DotNetAsyncParallelProgramming.slnx`
-- **Audience** — Junior, Mid-level and Senior developers in a logistics R&D team
+- **Audience** — Junior, Mid-level and Senior developers in a logistics R&D team. All participants study the same content at Mid-level to Senior technical depth.
 - **Stack** — .NET 10 LTS, C# 14 and ASP.NET Core 10
 - **Format** — Two 150-minute sessions, including breaks. Each day combines theory, code walkthroughs and a hands-on lab.
 
@@ -33,9 +35,9 @@ Step 06 — Local baselines verified. GitHub setup and the classroom rehearsal r
 | M06 | 15 | Explain thread lifecycle, ThreadPool scheduling, Task.Run, context switching and CPU core limits. |
 | M07 | 25 | Find a race condition in a shared counter. Use atomic operations, Interlocked, lock and System.Threading.Lock. |
 | M08 | 25 | Compare Parallel.For, Parallel.ForEach and PLINQ with AsParallel(). Adjust MaxDegreeOfParallelism and measure overhead. |
-| M09 | 15 | Use an array with one writer per index to keep input order. Compare it with unordered ConcurrentBag and keyed ConcurrentDictionary. Explain how lock ordering can prevent deadlocks. |
+| M09 | 15 | Explain why a thread-safe collection does not protect a whole business workflow. Compare concurrent collections with indexed arrays. Prevent circular wait with one lock order. |
 | Break | 10 | |
-| M10 | 20 | Measure elapsed time with Stopwatch. Read one prepared BenchmarkDotNet result and watch one ThreadPool starvation demo. |
+| M10 | 20 | Measure elapsed time with Stopwatch. Read prepared BenchmarkDotNet results. Watch one blocking vs. async load comparison and judge the evidence for ThreadPool starvation. |
 | LAB02 | 35 | Calculate route prices in parallel and check the results. |
 | Review | 5 | Discuss results and questions. |
 | **Total** | **150** | |
@@ -48,19 +50,22 @@ Reading notes cover CPU, memory and ASP.NET Core scalability. Mention retries an
 
 ## Step 03 — Hands-on labs
 
-Each lab uses 3 minutes for the business problem, 5 for code review, 17 for core tasks, 5 for validation and 5 for discussion. Everyone uses the same technical standard. Run prepared code and change one variable at a time. Read the async and threading prerequisites before Day 1.
+Both labs take 35 minutes. Everyone uses the same technical standard. Participants run prepared code; there is no live coding. Read the async and threading prerequisites before Day 1.
+
+| Lab | Schedule (minutes) |
+|---|---|
+| [LAB01](labs/LAB01/README.md) | Business 3, walkthrough 7, predict 5, observe 6, explain 6, validation review 3, discussion 5 |
+| [LAB02](labs/LAB02/README.md) | Business 3, baseline 5, implementations 7, predict 5, observe 6, explain 4, discussion 5 |
 
 ### LAB01 — Concurrent Shipment Tracking API
 
 Track 12 shipments across three carriers. Keep successful results when a carrier fails. Stop the batch when the client cancels.
 
-| Time | Required exercise for everyone |
-|---|---|
-| 5 min | Compare sequential and bounded execution with Parallel.ForEachAsync, limit 3 and indexed results. Predict the peak and check ordering. |
-| 6 min | Trace linked tokens and per-item errors. Run a timeout and a client cancellation. Explain which one stops the batch. |
-| 6 min | Run overlapping batches with and without the shared SemaphoreSlim. Explain queue time, permit release and why a process limit cannot protect all replicas. |
+**Participant exercise** — Predict the peaks and the effect of moving the slow shipment. Run the validation script. Explain the measurements. See the [LAB01 guide](labs/LAB01/README.md).
 
-**Acceptance criteria** — Both endpoints return 10 successes, one carrier failure and one timeout in input order. Run T01–T07 with the prepared test script. Run T10, T11 and T13 before class and review the traces together.
+**Endpoints** — Sequential and concurrent tracking. The concurrent endpoint also accepts `?sharedLimit=true` to share one limit across batches in one process.
+
+**Acceptance criteria** — Both endpoints return 10 successes, one carrier failure and one timeout in input order. Classroom mode of the validation script runs T01–T04, T06, T07 and an order check. `-Full` adds T05, T09, T10, T11 and T13.
 
 **Timeout rules for both endpoints**
 
@@ -77,17 +82,16 @@ Track 12 shipments across three carriers. Keep successful results when a carrier
 
 Choose the cheapest route for each of 10,000 independent shipments. Use a fixed random seed and the same input for all runs. Use real CPU calculations without artificial delays.
 
-**Core tasks**
+**Participant exercise** — Predict, run the prepared console lab, and explain the results. See the [LAB02 guide](labs/LAB02/README.md).
 
-- [ ] Measure the sequential baseline.
-- [ ] Use `Parallel.ForEach` and set `MaxDegreeOfParallelism`.
-- [ ] Store results safely and count completed shipments with `Interlocked`.
-- [ ] Compare every selected route and price with the baseline.
-- [ ] Calculate speedup by dividing sequential time by parallel time.
+**Delivered experiments**
 
-**Acceptance criteria** — The counter and result count both reach 10,000. Each shipment appears once. All route IDs and costs match the baseline. Report both times and explain the speedup, even if it is below 1.
+- Sequential, `Parallel.For`, `Parallel.ForEach` and ordered PLINQ on all 10,000 shipments.
+- Degree of parallelism with `Parallel.For`.
+- Workload sizes of 10, 100, 1,000 and 10,000 shipments, sequential and `Parallel.For`.
+- A separate `Interlocked` completion counter, which is not timed.
 
-**Required comparison** — Use prepared runs of PLINQ and Parallel.ForEach at several degrees of parallelism. Compare 10, 100 and 10,000 shipments. Report whether overhead makes parallel work slower. Warm up first, repeat runs in Release mode and keep data generation outside the timer.
+**Acceptance criteria** — The counter and result count both reach 10,000. Each shipment appears once. All route IDs and costs match the baseline. Report the times and explain the speedup, even if it is below 1. In the sample runs, `Parallel.For` was faster at every tested size.
 
 **Discussion** — How would CPU-heavy work inside an ASP.NET Core request affect other clients?
 
@@ -97,11 +101,13 @@ Choose the cheapest route for each of 10,000 independent shipments. Use a fixed 
 |---|---|
 | `src/ShipmentTracking.Api/` | Minimal API for sequential and concurrent tracking. Calls the mock over HTTP. |
 | `src/CarrierMock.Api/` | One service simulates carriers A, B and C. It records active calls. |
-| `src/ShipmentPricing.Core/` | Shared models and pricing logic. Both Console and Benchmark reference Core. |
-| `src/ShipmentPricing.Console/` | Runs the sequential and parallel pricing code. |
+| `src/ShipmentPricing.Core/` | Shared models, sequential pricing and parallel pricing. Console and Benchmark reference Core. |
+| `src/ShipmentPricing.Console/` | Without arguments, runs the sequential baseline. With `--lab`, runs the LAB02 experiments. |
 | `benchmarks/Benchmark/` | Measures the same pricing code in a separate project. |
 | `demos/M01/` through `demos/M10/` | Module examples |
-| `labs/day-01.md` and `labs/day-02.md` | Lab instructions |
+| `labs/day-01.md` and `labs/day-02.md` | Module guides |
+| `labs/LAB01/` and `labs/LAB02/` | Lab guides. LAB01 also has its validation script. |
+| `check.ps1` | Regression check for the sequential tracking API |
 | `README.md` | Setup, run commands and test steps |
 
 Keep the solution file at the repository root. Use in-memory data. No database or Docker setup is required.
@@ -226,20 +232,38 @@ Use an isolated, warmed-up API process. Start batches together for overlap tests
 
 ### Build the baseline
 
-- [ ] Create the GitHub repository and connect the local project.
+- [x] Create the GitHub repository and connect the local project.
 - [x] Create the local Git repository, solution and five projects.
 - [x] Configure project references, ports, HTTP clients and BenchmarkDotNet.
 - [x] Build the mock service, health checks and metrics.
 - [x] Implement sequential tracking and sequential pricing.
 - [x] Prepare the 12-shipment request and fixed pricing dataset.
 - [x] Build in Release mode. Record baseline results and run commands in the README.
-- [ ] Prepare module demos and lab guides. Run the full test checklist once the concurrent and parallel versions are ready.
-- [ ] Rehearse both labs within 35 minutes. Prepare scripts and results in advance. Keep the failure cases and trade-off discussions.
-- [ ] Check the route count on classroom hardware and prepare the M10 benchmark result.
+- [x] Prepare module demos and lab guides.
+- [x] Implement concurrent tracking and parallel pricing, and run their checks (T01–T13).
+- [x] Prepare lab scripts and sample results.
+- [ ] Rehearse both labs within 35 minutes. Keep the failure cases and trade-off discussions.
+- [x] Prepare the M10 benchmark result.
+- [ ] Check the route count and run times on classroom hardware.
 
 
-### Local Release check
+### Validation commands
+
+Run from the repository root.
+
+```powershell
+dotnet build -c Release -m:1
+./check.ps1
+dotnet run -c Release --no-build --project src/ShipmentPricing.Console
+dotnet run -c Release --no-build --project src/ShipmentPricing.Console -- --lab
+dotnet run -c Release --project benchmarks/Benchmark
+./labs/LAB01/Validate-Lab01.ps1 -Full
+```
+
+`check.ps1` starts its own APIs. The LAB01 script needs both APIs running; see the [LAB01 guide](labs/LAB01/README.md). T08 and T12 run in the LAB02 `--lab` mode. In T13, the API-level script infers that the cancelled request was waiting. Module demo commands are in the [README](README.md).
+
+### First local Release check (historical)
 
 The build passed with zero warnings and errors. One run of check.ps1 took 7,664 ms for the sequential batch. It returned ten successes, one 503 mapped to CarrierUnavailable and one Timeout in input order. Peak concurrency was one. Six invalid inputs returned HTTP 400 without carrier calls.
 
-Sequential pricing took 553 ms for 10,000 shipments and 2,000 routes. Eight routes won. The sample price and tie checks passed. These are single runs. BenchmarkDotNet and concurrent tests remain open.
+Sequential pricing took 553 ms for 10,000 shipments and 2,000 routes. Eight routes won. The sample price and tie checks passed. These are single runs from the sequential baseline stage. Concurrent tests and BenchmarkDotNet runs were completed later; see the lab guides and the M10 section.
