@@ -1040,3 +1040,11 @@ Times differ between computers. The program checks outcomes, call counts and per
 - `HttpClient.Timeout` also raises `TaskCanceledException`, with an inner `TimeoutException`. This demo disables it to keep one timeout owner.
 - A cancelled database commit can leave the outcome unknown to the client. Verify the state instead of assuming rollback.
 - Retry policies and distributed cancellation are outside this course day.
+
+## LAB01 — Concurrent Shipment Tracking API (35 minutes)
+
+LAB01 combines M01–M05 in `ShipmentTracking.Api`.
+
+- [Lab guide](LAB01/README.md)
+- [Batch endpoints](../src/ShipmentTracking.Api/TrackingEndpoints.cs)
+- [Validation script](LAB01/Validate-Lab01.ps1)

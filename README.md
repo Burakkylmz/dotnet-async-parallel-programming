@@ -1,6 +1,6 @@
 # Async, Parallel, and Multithreaded Programming in .NET
 
-Step 06 provides the sequential baselines. Use the .NET 10 SDK and PowerShell from the repository root.
+Day 1 covers asynchronous I/O and concurrency. Pricing has a sequential baseline. Use the .NET 10 SDK and PowerShell from the repository root.
 
 ```powershell
 dotnet build -c Release -m:1
@@ -81,6 +81,26 @@ dotnet run -c Release --file demos/M05/CancellationAndTimeouts.cs
 
 See the [M05 lab section](labs/day-01.md) and the [demo source](demos/M05/CancellationAndTimeouts.cs).
 
+## LAB01 — Concurrent Shipment Tracking API
+
+| Endpoint | Behavior |
+|---|---|
+| `POST /tracking/sequential` | One carrier call at a time |
+| `POST /tracking/concurrent` | At most three calls per batch |
+| `POST /tracking/concurrent?sharedLimit=true` | Also at most three calls across all shared-mode batches (for class comparison only) |
+
+Build, start each API in its own terminal, then run the validation in a third terminal.
+
+```powershell
+dotnet build -c Release -m:1
+dotnet run -c Release --no-build --project src/CarrierMock.Api --no-launch-profile -- --urls http://localhost:5002
+dotnet run -c Release --no-build --project src/ShipmentTracking.Api --no-launch-profile -- --urls http://localhost:5001
+./labs/LAB01/Validate-Lab01.ps1
+./labs/LAB01/Validate-Lab01.ps1 -Full
+```
+
+See the [LAB01 guide](labs/LAB01/README.md), the [endpoints](src/ShipmentTracking.Api/TrackingEndpoints.cs) and the [validation script](labs/LAB01/Validate-Lab01.ps1).
+
 ## Later work
 
-The concurrent endpoint, shared gate, parallel pricing and the M06–M10 demos are later exercises.
+Parallel pricing and the M06–M10 demos are later exercises.
