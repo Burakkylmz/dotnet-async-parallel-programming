@@ -14,17 +14,68 @@ After this lab, you can:
 
 ## Schedule (35 minutes)
 
-| Minutes | Topic |
-|---|---|
-| 3 | Business requirements |
-| 5 | Sequential baseline walkthrough |
-| 7 | Concurrent implementation |
-| 5 | Cancellation and partial failures |
-| 5 | Shared concurrency limits |
-| 5 | Measurement and validation |
-| 5 | L5 engineering discussion |
+| Time | Minutes | Topic | Led by |
+|---|---:|---|---|
+| 0–3 | 3 | Business requirements | Instructor |
+| 3–10 | 7 | Implementation walkthrough: sequential, concurrent, shared limit, cancellation and partial failures | Instructor |
+| 10–15 | 5 | Exercise Part 1 — Predict | Participants |
+| 15–21 | 6 | Exercise Part 2 — Observe | Participants |
+| 21–27 | 6 | Exercise Part 3 — Explain | Participants |
+| 27–30 | 3 | Validation review: answers, then T05 and T13 | Instructor |
+| 30–35 | 5 | L5 engineering discussion | All |
 
-**Instructor tip** — Start the classroom validation at the beginning of the measurement part, or earlier. It takes about 30 seconds.
+**Instructor tip** — Before the lab, build the solution and start both APIs. At minute 27, run the script with `-Full` to show T05 and T13. It takes about 1 minute, so talk through the answers while it runs.
+
+## Participant exercise
+
+Everyone does the same exercise. There is no live coding. Use the existing application and [validation script](Validate-Lab01.ps1). Start both APIs first, as described in [Run the lab](#run-the-lab).
+
+### Part 1 — Predict (5 minutes)
+
+Do not run the script yet. Write your predictions in the table.
+
+| Question | Prediction | Observation |
+|---|---|---|
+| Peak active calls: sequential batch | | |
+| Peak active calls: one concurrent batch | | |
+| Peak active calls: two independent batches | | |
+| Peak active calls: two shared batches | | |
+| Effect of moving the slow shipment `SHP-0012` first | | |
+
+### Part 2 — Observe (6 minutes)
+
+Run classroom mode:
+
+```powershell
+./labs/LAB01/Validate-Lab01.ps1
+```
+
+Complete the Observation column. Then compare these items:
+
+- Execution time and throughput of each scenario
+- Peak active calls
+- Successful, failed and timeout results (see T01, T03 and T04)
+- Input order and response order (see T02 and ORDER)
+
+### Part 3 — Explain (6 minutes)
+
+Use your measurements to explain:
+
+1. Why is the speedup not always 3x?
+2. Why can independent batches reach six active calls?
+3. Why does a shared semaphore increase waiting time?
+4. Why does a carrier timeout allow the batch to continue?
+5. Why does caller cancellation stop the batch? Use the code, because classroom mode does not run a cancellation test.
+
+### Instructor answer key for the exercise
+
+**Predictions** — Peaks are 1, 3, 6 and 3. With the slow shipment first, the concurrent batch is about 1 second faster (about 2.5 s, not 3.5 s). The results for each shipment do not change.
+
+1. The calls have different durations. Some slots are idle while the slow call finishes. Moving the slow call changes the speedup.
+2. Each batch has its own limit of three, and the limits add up.
+3. The same 24 calls now share three permits instead of using up to six slots. Some calls must wait.
+4. The timeout becomes the result of one item. Other items are independent.
+5. Nobody needs the results. The request token stops the loop, waiting items and active HTTP calls.
 
 ## Business requirements
 
@@ -167,6 +218,13 @@ Full mode (about 1 minute):
 ./labs/LAB01/Validate-Lab01.ps1 -Full
 ```
 
+| Mode | Runs | Cancellation tests |
+|---|---|---|
+| Classroom (no switch) | T01–T04, T06, T07, ORDER | **None** |
+| Full (`-Full`) | All of the above, plus T05, T09, T10, T11, T13 | T05 and T13 |
+
+Use `-Full` when you demonstrate T05 (client cancellation) or T13 (cancellation while waiting). T13 has a coverage limit: see [Test coverage](#test-coverage).
+
 No other client may use the APIs during a run.
 
 ### One request by hand
@@ -214,11 +272,11 @@ These values come from three runs on one Windows computer. They are **specific t
 | Sequential | 7,567–7,644 | 1.57–1.59 | 1.00x | 1 |
 | Concurrent, slow last | 3,538–3,545 | 3.39 | 2.14–2.16x | 3 |
 | Concurrent, slow first | 2,547–2,564 | 4.68–4.71 | 2.97–2.99x | 3 |
-| Two batches, own limits | 3,524–3,553 | 6.75–6.81 | 4.26–4.34x | 6 |
-| Two batches, shared limit | 5,563–6,104 | 3.93–4.31 | 2.49–2.75x | 3 |
-| Four batches, shared limit (one full run) | 11,145 | 4.31 | 2.74x | 3 |
+| Two batches, own limits | 3,524–3,553 | 6.75–6.81 | - | 6 |
+| Two batches, shared limit | 5,563–6,104 | 3.93–4.31 | - | 3 |
+| Four batches, shared limit (one full run) | 11,145 | 4.31 | - | 3 |
 
-**Speedup** is calls per second divided by the sequential calls per second.
+**Speedup** = sequential elapsed time / concurrent elapsed time. It is shown only for one batch of the same 12 shipments. Rows with two or four batches have a different workload and more clients, so this ratio would not compare like with like. Use their elapsed time, throughput and peak instead.
 
 ### Test coverage
 
@@ -243,23 +301,30 @@ The script uses only public endpoints. In T13, it cannot see the semaphore queue
 
 ## Discussion questions
 
-1. Why does the sequential implementation take approximately 7.5 seconds?
-2. Why does a concurrency limit of three not guarantee a 3x speedup?
-3. Why does the position of the slow shipment affect batch completion time?
-4. Why is a preallocated array appropriate for this workflow?
-5. Why can two independent batches create six active carrier calls?
-6. Why must the shared semaphore have an application-level lifetime?
-7. What happens when the application runs on multiple replicas?
-8. Why should queue waiting time and carrier operation time be measured separately?
-9. Why does an individual carrier timeout allow the batch to continue?
-10. Why should client cancellation stop the batch?
-11. Can the mock still report an active downstream request after local cancellation?
-12. What happens if 100 clients submit batches simultaneously?
-13. Does a shared semaphore prevent unlimited queue growth?
-14. Should different carriers share the same concurrency limit?
-15. Should an external client be allowed to disable concurrency protection in production?
-16. Which metrics would you monitor in production?
-17. When should the system reject new requests instead of waiting for capacity?
+Question numbers match the instructor answer key.
+
+**In-Class Discussion**
+
+- **Q3** — Why does the position of the slow shipment affect batch completion time?
+- **Q12** — What happens if 100 clients submit batches simultaneously?
+
+**Self-Study and Additional Discussion**
+
+- **Q1** — Why does the sequential implementation take approximately 7.5 seconds?
+- **Q2** — Why does a concurrency limit of three not guarantee a 3x speedup?
+- **Q4** — Why is a preallocated array appropriate for this workflow?
+- **Q5** — Why can two independent batches create six active carrier calls?
+- **Q6** — Why must the shared semaphore have an application-level lifetime?
+- **Q7** — What happens when the application runs on multiple replicas?
+- **Q8** — Why should queue waiting time and carrier operation time be measured separately?
+- **Q9** — Why does an individual carrier timeout allow the batch to continue?
+- **Q10** — Why should client cancellation stop the batch?
+- **Q11** — Can the mock still report an active downstream request after local cancellation?
+- **Q13** — Does a shared semaphore prevent unlimited queue growth?
+- **Q14** — Should different carriers share the same concurrency limit?
+- **Q15** — Should an external client be allowed to disable concurrency protection in production?
+- **Q16** — Which metrics would you monitor in production?
+- **Q17** — When should the system reject new requests instead of waiting for capacity?
 
 ## Instructor answer key
 

@@ -287,11 +287,12 @@ try {
     'Scenario                   | Batches | Calls | Elapsed ms | Calls/s | Speedup | API peak | Mock peak | Status'
     '---------------------------|---------|-------|------------|---------|---------|----------|-----------|-------'
     foreach ($row in $rows) {
-        $speedup = if ($sequential) { [string]::Format($invariant, '{0:F2}x', $row.PerSecond / $sequential.PerSecond) } else { '-' }
+        # Only one batch of the same 12 shipments is comparable with the sequential baseline.
+        $speedup = if ($sequential -and $row.Batches -eq 1) { [string]::Format($invariant, '{0:F2}x', $sequential.Ms / $row.Ms) } else { '-' }
         [string]::Format($invariant, '{0,-26} | {1,7} | {2,5} | {3,10:F0} | {4,7:F2} | {5,7} | {6,8} | {7,9} | {8}',
             $row.Name, $row.Batches, $row.Calls, $row.Ms, $row.PerSecond, $speedup, $row.ApiPeak, $row.MockPeak, $row.Status)
     }
-    'Speedup = calls per second of the scenario / calls per second of the sequential baseline.'
+    'Speedup = sequential elapsed time / concurrent elapsed time. Shown only for one batch of 12 shipments.'
     ''
     'Test  | Status         | Detail'
     '------|----------------|-------'

@@ -23,6 +23,21 @@ Run the optional benchmark separately with `dotnet run -c Release --project benc
 
 Local Release sample: sequential batch 7,664 ms, peak 1. Pricing 553 ms, 8 winning routes. See the course plan for test scope.
 
+## Troubleshooting: slow `dotnet` startup (optional)
+
+- Run each demonstration once before training. The first run compiles file-based apps.
+- First-run compilation and the environment configuration can affect startup time.
+- The times that the demos print measure the workload only. They do not include CLI or application startup.
+- Check startup time on the classroom computers.
+
+If CLI telemetry adds to the startup delay on a computer, you can turn it off for the current PowerShell session:
+
+```powershell
+$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+```
+
+This is optional, and it may not make startup faster. It does not change permanent environment variables.
+
 ## M01 demo — Sequential vs. concurrent
 
 Start the mock in one terminal. Run the demo in a second terminal. Both commands run from the repository root.

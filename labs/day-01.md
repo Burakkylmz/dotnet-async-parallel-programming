@@ -101,12 +101,19 @@ The program checks the responses and the call counts. It does not pass or fail o
 
 ### Discussion questions
 
-1. Does concurrency require multiple CPU cores?
-2. Does `async`/`await` automatically create new threads?
-3. Why does individual HTTP latency remain approximately the same?
-4. Why does batch throughput increase?
-5. What happens if we start 10,000 HTTP requests?
-6. Does this demonstration prove CPU parallelism?
+Question numbers match the instructor answer key.
+
+**In-Class Discussion**
+
+- **Q5** — What happens if we start 10,000 HTTP requests?
+- **Q6** — Does this demonstration prove CPU parallelism?
+
+**Self-Study and Additional Discussion**
+
+- **Q1** — Does concurrency require multiple CPU cores?
+- **Q2** — Does `async`/`await` automatically create new threads?
+- **Q3** — Why does individual HTTP latency remain approximately the same?
+- **Q4** — Why does batch throughput increase?
 
 ### Instructor answer key
 
@@ -323,14 +330,21 @@ If the mock is stopped on Windows, both endpoints can return 504 instead of 502.
 
 ### Discussion questions
 
-1. Does `async` automatically create a new thread?
-2. Does every `await` suspend execution?
-3. Can execution continue on a different thread?
-4. Why can both endpoints have similar latency?
-5. What happens when many requests block worker threads?
-6. Does `await` prevent downstream overload?
-7. Why is `Task.Run` not a solution for blocking HTTP I/O?
-8. Does `.Result` always cause a deadlock in ASP.NET Core?
+Question numbers match the instructor answer key.
+
+**In-Class Discussion**
+
+- **Q4** — Why can both endpoints have similar latency?
+- **Q5** — What happens when many requests block worker threads?
+
+**Self-Study and Additional Discussion**
+
+- **Q1** — Does `async` automatically create a new thread?
+- **Q2** — Does every `await` suspend execution?
+- **Q3** — Can execution continue on a different thread?
+- **Q6** — Does `await` prevent downstream overload?
+- **Q7** — Why is `Task.Run` not a solution for blocking HTTP I/O?
+- **Q8** — Does `.Result` always cause a deadlock in ASP.NET Core?
 
 ### Instructor answer key
 
@@ -535,16 +549,23 @@ In Part A, the program observes the remaining tasks in the order A, C. This is t
 
 ### Discussion questions
 
-1. Does `Task.WhenAll` start new threads?
-2. Does `Task.WhenAll` automatically start every task?
-3. Does `Task.WhenAll` stop when one operation fails?
-4. Why can `await` expose one exception while the combined task contains multiple exceptions?
-5. Why does `Task.WhenAny` require two `await` expressions to retrieve the winning result?
-6. Is the first completed task always successful?
-7. Does `Task.WhenAny` cancel remaining operations?
-8. What is the difference between input order and completion order?
-9. When should we prefer `Task.WhenEach`?
-10. What happens if we create 100,000 HTTP operations and pass them to `Task.WhenAll`?
+Question numbers match the instructor answer key.
+
+**In-Class Discussion**
+
+- **Q6** — Is the first completed task always successful?
+- **Q10** — What happens if we create 100,000 HTTP operations and pass them to `Task.WhenAll`?
+
+**Self-Study and Additional Discussion**
+
+- **Q1** — Does `Task.WhenAll` start new threads?
+- **Q2** — Does `Task.WhenAll` automatically start every task?
+- **Q3** — Does `Task.WhenAll` stop when one operation fails?
+- **Q4** — Why can `await` expose one exception while the combined task contains multiple exceptions?
+- **Q5** — Why does `Task.WhenAny` require two `await` expressions to retrieve the winning result?
+- **Q7** — Does `Task.WhenAny` cancel remaining operations?
+- **Q8** — What is the difference between input order and completion order?
+- **Q9** — When should we prefer `Task.WhenEach`?
 
 ### Instructor answer key
 
@@ -563,7 +584,7 @@ In Part A, the program observes the remaining tasks in the order A, C. This is t
 
 - **Failure policy** — Decide before coding: fail the whole request, or return partial results. Then log every failure, not only the one that `await` throws.
 - **Abandoned work** — After `WhenAny`, the losing calls still use connections and carrier capacity. Own every task that you start.
-- **Timeouts with `WhenAny`** — Racing a task against `Task.Delay` does not stop the slow operation. Prefer cancellation tokens or `WaitAsync`, and check what really stops. M05 covers this.
+- **Timeouts** — Racing a task against `Task.Delay` does not stop the slow operation. `Task.WaitAsync` can stop **waiting** on a timeout or cancellation, but the operation may continue to run. To request that the operation stops, pass a `CancellationToken` to it. The operation must support cooperative cancellation. `Task.WaitAsync` waits for a task. It is not `SemaphoreSlim.WaitAsync`, which waits for a permit. M05 covers cancellation.
 - **Concurrency limits** — None of the three APIs gives bounded concurrency by itself. Limit the work where it starts.
 - **EF Core** — Do not run several operations at the same time on one `DbContext` instance. Await each operation before you start another, or use separate `DbContext` instances where appropriate.
 
@@ -763,20 +784,27 @@ The program checks results and peaks, not times. Each scenario has one of three 
 
 ### Discussion questions
 
-1. Does `Task.WhenAll` limit concurrency?
-2. Why should `WaitAsync` execute before `try`/`finally`?
-3. What happens if we forget to release a semaphore permit?
-4. What happens if we release a permit that was never acquired?
-5. Does `MaxDegreeOfParallelism = 3` mean that exactly three threads are created?
-6. Why can two batches with a limit of three produce six concurrent HTTP calls?
-7. Why does a shared semaphore reduce the combined peak?
-8. Does a singleton `SemaphoreSlim` protect all application replicas?
-9. Does limiting concurrency to three guarantee three requests per second?
-10. Why can an unbounded implementation be faster in a controlled demo but dangerous in production?
-11. Can a semaphore alone prevent unlimited queue growth?
-12. How should an engineer choose the concurrency limit?
-13. Why can an array with one writer per index be safer and simpler than a shared `List<T>`?
-14. Is `SemaphoreSlim` guaranteed to process waiting operations in FIFO order?
+Question numbers match the instructor answer key.
+
+**In-Class Discussion**
+
+- **Q6** — Why can two batches with a limit of three produce six concurrent HTTP calls?
+- **Q11** — Can a semaphore alone prevent unlimited queue growth?
+
+**Self-Study and Additional Discussion**
+
+- **Q1** — Does `Task.WhenAll` limit concurrency?
+- **Q2** — Why should `WaitAsync` execute before `try`/`finally`?
+- **Q3** — What happens if we forget to release a semaphore permit?
+- **Q4** — What happens if we release a permit that was never acquired?
+- **Q5** — Does `MaxDegreeOfParallelism = 3` mean that exactly three threads are created?
+- **Q7** — Why does a shared semaphore reduce the combined peak?
+- **Q8** — Does a singleton `SemaphoreSlim` protect all application replicas?
+- **Q9** — Does limiting concurrency to three guarantee three requests per second?
+- **Q10** — Why can an unbounded implementation be faster in a controlled demo but dangerous in production?
+- **Q12** — How should an engineer choose the concurrency limit?
+- **Q13** — Why can an array with one writer per index be safer and simpler than a shared `List<T>`?
+- **Q14** — Is `SemaphoreSlim` guaranteed to process waiting operations in FIFO order?
 
 ### Instructor answer key
 
@@ -990,23 +1018,30 @@ Times differ between computers. The program checks outcomes, call counts and per
 
 ### Discussion questions
 
-1. Does cancellation automatically stop a running thread?
-2. What is the difference between `CancellationToken` and `CancellationTokenSource`?
-3. Why should a method accept `CancellationToken` instead of `CancellationTokenSource`?
-4. What happens when a downstream method ignores cancellation?
-5. Why do we need linked cancellation tokens?
-6. Why can cancellation and timeout produce similar exceptions?
-7. How can we identify the cancellation source?
-8. Should a carrier timeout cancel the entire batch?
-9. Should client cancellation stop the entire batch?
-10. What happens if cancellation occurs while waiting for a semaphore permit?
-11. Why must `WaitAsync` execute before the protected `try`/`finally` block?
-12. Why should a carrier operation timeout start after semaphore acquisition in this lab?
-13. Does cancelling an HTTP request guarantee that the remote service stops processing it?
-14. Can `Task.WhenAll` complete successfully when one business operation returns a failure result?
-15. What happens when `Task.WhenAll` receives both faulted and cancelled tasks?
-16. Why is an end-to-end deadline different from a per-operation timeout?
-17. What happens to an already completed database transaction when its caller cancels?
+Question numbers match the instructor answer key.
+
+**In-Class Discussion**
+
+- **Q7** — How can we identify the cancellation source?
+- **Q12** — Why should a carrier operation timeout start after semaphore acquisition in this lab?
+
+**Self-Study and Additional Discussion**
+
+- **Q1** — Does cancellation automatically stop a running thread?
+- **Q2** — What is the difference between `CancellationToken` and `CancellationTokenSource`?
+- **Q3** — Why should a method accept `CancellationToken` instead of `CancellationTokenSource`?
+- **Q4** — What happens when a downstream method ignores cancellation?
+- **Q5** — Why do we need linked cancellation tokens?
+- **Q6** — Why can cancellation and timeout produce similar exceptions?
+- **Q8** — Should a carrier timeout cancel the entire batch?
+- **Q9** — Should client cancellation stop the entire batch?
+- **Q10** — What happens if cancellation occurs while waiting for a semaphore permit?
+- **Q11** — Why must `WaitAsync` execute before the protected `try`/`finally` block?
+- **Q13** — Does cancelling an HTTP request guarantee that the remote service stops processing it?
+- **Q14** — Can `Task.WhenAll` complete successfully when one business operation returns a failure result?
+- **Q15** — What happens when `Task.WhenAll` receives both faulted and cancelled tasks?
+- **Q16** — Why is an end-to-end deadline different from a per-operation timeout?
+- **Q17** — What happens to an already completed database transaction when its caller cancels?
 
 ### Instructor answer key
 
@@ -1036,7 +1071,10 @@ Times differ between computers. The program checks outcomes, call counts and per
 
 ### Optional instructor reading
 
-- `ShipmentTracking.Api` uses one linked source with `CancelAfter`. This demo uses a separate timeout source. Both patterns can classify correctly if the caller token is checked.
+- This demo uses a dedicated timeout source and a linked source that joins it with the caller token.
+- The current batch endpoints in [TrackingEndpoints.cs](../src/ShipmentTracking.Api/TrackingEndpoints.cs) use the same pattern.
+- The educational [M02 endpoints](../src/ShipmentTracking.Api/M02Endpoints.cs) are different. They use one source, linked to the request token, and call `CancelAfter` on it.
+- Both patterns can classify correctly if the code checks the caller token.
 - `HttpClient.Timeout` also raises `TaskCanceledException`, with an inner `TimeoutException`. This demo disables it to keep one timeout owner.
 - A cancelled database commit can leave the outcome unknown to the client. Verify the state instead of assuming rollback.
 - Retry policies and distributed cancellation are outside this course day.
