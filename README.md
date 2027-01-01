@@ -34,6 +34,19 @@ dotnet run -c Release --file demos/M01/SequentialVsConcurrent.cs
 
 See the [Day 1 lab guide](labs/day-01.md) and the [demo source](demos/M01/SequentialVsConcurrent.cs).
 
+## M02 demo — Blocking vs. async
+
+Build, then start each API in its own terminal. Run the script in a third terminal.
+
+```powershell
+dotnet build -c Release -m:1
+dotnet run -c Release --no-build --project src/CarrierMock.Api --no-launch-profile -- --urls http://localhost:5002
+dotnet run -c Release --no-build --project src/ShipmentTracking.Api --no-launch-profile -- --urls http://localhost:5001
+./demos/M02/CompareBlockingAndAsync.ps1
+```
+
+See the [M02 lab section](labs/day-01.md), the [endpoints](src/ShipmentTracking.Api/M02Endpoints.cs) and the [script](demos/M02/CompareBlockingAndAsync.ps1). The blocking endpoint is an anti-pattern for teaching only.
+
 ## Later work
 
-The concurrent endpoint, shared gate, parallel pricing and the M02–M10 demos are later exercises.
+The concurrent endpoint, shared gate, parallel pricing and the M03–M10 demos are later exercises.

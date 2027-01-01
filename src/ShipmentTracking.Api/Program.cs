@@ -17,6 +17,7 @@ void Start()
 }
 void Finish() { lock (sync) active--; }
 app.MapGet("/health", () => Results.Ok());
+app.MapM02Endpoints();
 app.MapGet("/metrics", () =>
 {
     lock (sync) return Results.Ok(new { startedCalls = started, activeCalls = active, peakActiveCalls = peak });
