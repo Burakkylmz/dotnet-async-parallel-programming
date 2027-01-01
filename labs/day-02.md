@@ -711,3 +711,220 @@ In eight runs on the same computer, speedup varied from about 2.5x to 3.6x. The 
 - **Warm-up** — The .NET JIT can recompile hot code during execution. Early runs can be slower, so the demo warms up more than once.
 - **Partitioning** — The default partitioners use different strategies for arrays, lists and other sequences. Custom partitioners are outside this module.
 - **Other measurements** — M10 and LAB02 use deeper measurement. BenchmarkDotNet gives more reliable results than one `Stopwatch` demo.
+
+## M09 — Thread Safety and Deadlocks
+
+### Learning objectives
+
+After this module, you can:
+
+- Explain why a thread-safe collection does not make a whole workflow safe.
+- Use an atomic dictionary operation to reserve a business key.
+- Name the four deadlock conditions.
+- Prevent circular wait with one lock order.
+
+### Teaching plan (15 minutes)
+
+| Minutes | Topic |
+|---|---|
+| 3 | Thread-safe collections |
+| 3 | Atomic operations vs. compound operations |
+| 3 | Deadlock conditions and lock ordering |
+| 4 | Instructor demonstration |
+| 2 | L5 engineering discussion |
+
+### Business scenarios
+
+1. Two workers receive the same shipment. Only one shipment label must be created.
+2. Two capacity transfers use the same two warehouses in opposite directions. Both must finish.
+
+### Prerequisites
+
+- [M07](#m07--synchronization-and-shared-state): race conditions, atomicity and `lock`
+- .NET 10 SDK and Windows PowerShell 5.1 or later
+- No API and no open port
+
+M07 protected one shared value or a few related fields. M09 applies the same ideas to collections and to two locks.
+
+### Thread-safe collections
+
+| Type | Order | Typical use |
+|---|---|---|
+| `ConcurrentDictionary<TKey,TValue>` | No guaranteed order | Find and update values by key |
+| `ConcurrentBag<T>` | Unordered | Items that the same threads add and take |
+| `ConcurrentQueue<T>` | First in, first out | Work passed from producers to consumers |
+| `ConcurrentStack<T>` | Last in, first out | Reuse the newest item first |
+| Preallocated array | By index | Known item count, one writer for each index |
+
+[LAB01](../labs/LAB01/README.md) must return results in input order. `ConcurrentBag` cannot promise that. A queue would give completion order, not input order. An array with one slot for each input item is simpler.
+
+### Atomic operations vs. compound operations
+
+| Operation | Atomic meaning |
+|---|---|
+| `TryAdd` | Add the key only if it is missing |
+| `TryGetValue` | Read the value if the key exists |
+| `TryUpdate` | Replace the value only if it still equals the expected value |
+| `TryRemove` | Remove the key and return the value |
+
+Each call is thread-safe. **Two calls together are not one atomic operation.**
+
+**Check-then-act** is a common race: check a condition, then act on the answer. The answer can be old when you act.
+
+```mermaid
+sequenceDiagram
+    participant A as Worker A
+    participant D as Dictionary
+    participant B as Worker B
+    A->>D: ContainsKey(SHP-0001)?
+    D-->>A: no
+    B->>D: ContainsKey(SHP-0001)?
+    D-->>B: no
+    A->>A: create label
+    B->>B: create label
+    A->>D: register
+    B->>D: register
+    Note over D: 1 entry, but 2 labels
+```
+
+A thread-safe collection protects **its own data**. It does not know your business rule, such as "one label for each shipment".
+
+The fix in the demo is to **reserve first**: call `TryAdd` before creating the label. Only the caller that gets `true` continues.
+
+Reservation has limits:
+
+- It works in **one process** only. Application replicas do not share it.
+- Registration does not prove that the external operation succeeded.
+- A failure after reservation needs a recovery decision. Otherwise the key can stay in `Processing`.
+- A restart loses in-memory reservations.
+
+### Deadlocks
+
+A **deadlock** happens when threads wait for each other and none can continue. All four **Coffman conditions** must be true:
+
+| Condition | In the warehouse example |
+|---|---|
+| Mutual exclusion | Only one thread can hold a warehouse lock |
+| Hold and wait | A worker keeps one lock while it wants another |
+| No preemption | A lock cannot be taken away from its owner |
+| Circular wait | A waits for B, and B waits for A |
+
+```mermaid
+flowchart LR
+    A[Worker A] -->|holds| W1[Warehouse 1 lock]
+    A -.wants.-> W2[Warehouse 2 lock]
+    B[Worker B] -->|holds| W2
+    B -.wants.-> W1
+```
+
+### Consistent lock ordering
+
+Give each resource a stable unique ID. Always take the lower ID lock first, for every transfer direction. Then a worker cannot hold a higher lock while it waits for a lower one. A circle cannot form.
+
+This works only for resources whose **every** user follows the same rule. It does not prevent other deadlocks, such as blocking on a task inside a lock.
+
+### Four different problems
+
+| Problem | What happens | Typical sign |
+|---|---|---|
+| Race condition | Correctness depends on timing | Wrong results, sometimes |
+| Deadlock | Threads wait for each other without end | Work stops |
+| Lock contention | Threads wait for a busy lock, then continue | Lower throughput |
+| ThreadPool starvation | Too few free workers for the queued work | Slow or delayed processing ([M02](day-01.md)) |
+
+### Demonstration
+
+Source: [ThreadSafetyAndDeadlocks.cs](../demos/M09/ThreadSafetyAndDeadlocks.cs).
+
+From the repository root:
+
+```powershell
+dotnet run -c Release --file demos/M09/ThreadSafetyAndDeadlocks.cs
+$LASTEXITCODE
+```
+
+Exit code `0` means that all checks passed.
+
+The demo never creates a real deadlock. In part 2A, each worker holds its first lock and tries the other with `TryEnter`, which does not block. A `Barrier` with a time limit keeps both first locks held until both attempts have finished.
+
+### Four-minute instructor walkthrough
+
+Run the demo **before** you start talking. See [slow startup](../README.md#troubleshooting-slow-dotnet-startup-optional).
+
+| Minute | Show | Say |
+|---|---|---|
+| 1 | `RunCheckThenActAsync` and row A | "The dictionary is thread-safe. We still created two labels." |
+| 2 | `RunAtomicReservationAsync` and row B | "`TryAdd` decides the owner in one step." |
+| 3 | `RunOppositeLockOrdering` and output 2A | "Each holds one lock and needs the other. With `lock`, this could stop forever." |
+| 4 | `RunOrderedTransfersAsync` and output 2B | "Both workers take warehouse 1 first. The circle cannot form." |
+
+### Expected observations
+
+These results must be the same in every successful run:
+
+| Part | Expected result |
+|---|---|
+| 1A check, then act | 1 entry, 2 labels |
+| 1B `TryAdd` reservation | 1 entry, 1 label, status `Registered` |
+| 2A opposite order | Both hold a first lock. Neither gets the second. Both threads end. |
+| 2B consistent order | Warehouse 1 = 110, warehouse 2 = 90, total 200, 2 transfers |
+
+Part 2A shows a **potential** circular dependency. It is not a deadlock that happened.
+
+### Discussion questions
+
+**In-Class Discussion**
+
+- **Q1** — Can a thread-safe collection still produce an incorrect business result?
+- **Q2** — Can two individually correct locking operations create a deadlock when combined?
+
+**Self-Study and Additional Discussion**
+
+- **Q3** — Why is `ContainsKey` followed by an update a potential race condition?
+- **Q4** — How does `TryAdd` improve the registration workflow?
+- **Q5** — Can a `GetOrAdd` value factory execute more than once?
+- **Q6** — Why is `ConcurrentBag` unsuitable when input order must be preserved?
+- **Q7** — When is a preallocated array simpler than a concurrent collection?
+- **Q8** — What are the four necessary deadlock conditions?
+- **Q9** — How does consistent lock ordering prevent circular wait?
+- **Q10** — What is the difference between lock contention and deadlock?
+- **Q11** — Does a thread-safe in-memory dictionary prevent duplicate work across application replicas?
+- **Q12** — What happens if a worker fails after successfully reserving a shipment ID?
+
+### Instructor answer key
+
+1. Yes. Each collection operation can be thread-safe while a workflow of several operations is not.
+2. Yes. Each method can lock correctly, but if one takes A then B and another takes B then A, they can wait for each other.
+3. Another thread can change the dictionary between the check and the update.
+4. It checks and inserts in one atomic step, so only one caller owns the key. It does not guarantee exactly-once external effects.
+5. Yes. Under contention, several callers can run the factory. Only one value is stored. `AddOrUpdate` delegates can also run more than once.
+6. It is unordered. It does not keep any input position.
+7. When the item count is known and each writer owns one index. It needs no collection synchronization.
+8. Mutual exclusion, hold and wait, no preemption and circular wait.
+9. Every worker takes locks in the same order, so the wait relation cannot form a circle between those resources.
+10. With contention, the owner releases the lock and waiting threads continue. With deadlock, no thread in the circle can continue.
+11. No. Each process has its own dictionary. In-memory synchronization is process-local.
+12. The reservation stays until code changes or removes it. The application needs an explicit recovery policy. A blind removal can repeat an external action that already happened.
+
+More points for discussion:
+
+- Cancelling a token does not release a `lock`. A lock does not observe cancellation.
+- A thread-owned lock must be released by the thread that owns it. This is also why `await` is not allowed inside `lock`.
+- `TryEnter` can show a conflicting acquisition without blocking.
+
+### L5 Staff Engineer considerations
+
+- State the business invariant first, such as "one label for each shipment". Then find where it can be enforced for **all** instances, for example a unique key in a database.
+- Design for failure between reservation and completion: status, owner, time and a safe retry rule.
+- Avoid holding two locks when you can. If you must, document the order and keep it in one place.
+- Do not call unknown code, I/O or callbacks while holding a lock.
+- A timeout on lock acquisition can detect a problem. It is not a replacement for a correct design.
+
+**L5 question (2 minutes):** Label creation calls an external provider. The provider call times out, and you do not know if the label exists. What must the design record, and who decides on a retry?
+
+### Optional instructor reading
+
+- **`GetOrAdd` with side effects** — Do not charge money or create labels directly in a value factory. Storing a `Lazy<T>` can make the work run once for each key in one process. A default `Lazy<T>` also caches an exception, so plan removal and retry.
+- **`ConcurrentBag`** — It keeps per-thread lists and takes from other threads when its own list is empty. It is useful for object reuse by the same threads, not as a general replacement for a list.
+- **Producer and consumer** — For asynchronous producer and consumer work, `System.Threading.Channels` is often a better choice than polling a `ConcurrentQueue`.
+- **Recovery** — A production design can use a database unique constraint, an idempotency key and a stored status. These are outside this demo.
