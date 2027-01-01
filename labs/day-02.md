@@ -464,3 +464,250 @@ Scenario                  | Expected |   Actual | Lost updates | Status
 - Entering and leaving a lock also orders memory operations. Completing a task and awaiting it does the same. This is why results written before a task completes are visible after the `await`.
 - On 32-bit platforms, a plain read of a `long` is not atomic. Use `Interlocked.Read`.
 - The JIT can keep a value in a register or reorder memory operations. Do not reason about unsynchronized code from the C# line order alone.
+
+## M08 — CPU Parallelism
+
+### Learning objectives
+
+After this module, you can:
+
+- Price shipments in parallel with `Parallel.For`, `Parallel.ForEach` and PLINQ.
+- Keep results complete, correct and in input order.
+- Explain degree of parallelism, overhead, speedup and efficiency.
+- Use Amdahl's Law to set realistic expectations.
+
+### Teaching plan (25 minutes)
+
+| Minutes | Topic |
+|---|---|
+| 3 | Data parallelism and work partitioning |
+| 5 | `Parallel.For` and `Parallel.ForEach` |
+| 4 | PLINQ |
+| 3 | Degree of parallelism and overhead |
+| 3 | Speedup, efficiency and Amdahl's Law |
+| 5 | Instructor demonstration |
+| 2 | L5 engineering discussion |
+
+### Business scenario
+
+A logistics system must find the cheapest route for 2,000 shipments. Each shipment is compared with 2,000 routes. The business rules stay the same. The team wants a shorter batch time without changing any result.
+
+### Prerequisites
+
+- [M06](#m06--threads-and-task-scheduling) and [M07](#m07--synchronization-and-shared-state)
+- .NET 10 SDK and Windows PowerShell 5.1 or later
+- No API and no open port
+
+### Connection to M06 and M07
+
+M06 showed that CPU work needs processors, and that more tasks do not add capacity. M07 showed that shared writes need protection, and that the best option is often no sharing. M08 uses both ideas: split the data, use a limited number of workers, and give each result its own place.
+
+### Data parallelism
+
+**Data parallelism** means that the same operation runs on different parts of the data at the same time.
+
+Shipment pricing fits well:
+
+- Each price depends only on one shipment and the routes.
+- The routes are only read.
+- The work is CPU-bound, with no waiting.
+
+The library splits the input into parts. This is **partitioning**. Some items take longer than others. **Load balancing** gives more parts to workers that finish early. Poor balance means that one worker is still busy while the others wait.
+
+```mermaid
+flowchart LR
+    I[Shipments 0..1999] --> P[Partitioner]
+    P --> W1[Worker: some indexes]
+    P --> W2[Worker: other indexes]
+    P --> W3[Worker: other indexes]
+    W1 --> R[Result array: one slot per input index]
+    W2 --> R
+    W3 --> R
+    R --> C[Read after the loop completes]
+```
+
+### Parallel.For and Parallel.ForEach
+
+| | `Parallel.For` | `Parallel.ForEach` |
+|---|---|---|
+| Input | A range of indexes | A collection |
+| Position of an item | The loop index | Use the overload that gives the index |
+| Typical use | Arrays and indexed output | Any `IEnumerable<T>` |
+
+Both calls block the caller until all items are done. Both put exceptions from the body into an `AggregateException`.
+
+Each iteration writes only `results[index]`. Each slot has one writer, so there is no lock and no `Interlocked`. This gives input order, although execution order is not fixed.
+
+### Parallel.ForEach vs. Parallel.ForEachAsync
+
+| | `Parallel.ForEach` | `Parallel.ForEachAsync` |
+|---|---|---|
+| Body | Synchronous | Asynchronous (`ValueTask`) |
+| Use for | CPU-bound work | Asynchronous I/O with a limit, as in [M04](day-01.md) |
+
+**The `async void` risk** — If you pass an `async` lambda to a synchronous `Parallel.ForEach` overload, it becomes `async void`. The loop does not wait for the work after the first incomplete `await`. It can report success too early, the limit does not apply to that work, and an exception can stop the process.
+
+### PLINQ
+
+PLINQ runs a LINQ query in parallel.
+
+| Method | Meaning |
+|---|---|
+| `AsParallel()` | Make the query a parallel query. |
+| `AsOrdered()` | Keep the source order in the results. |
+| `WithDegreeOfParallelism(n)` | Use at most `n` concurrent tasks. |
+| `ToArray()` | Execute the query and collect all results. |
+
+- PLINQ does **not** keep source order by default. `AsOrdered` keeps it. This can add cost, because results may need buffering and merging.
+- A query uses **deferred execution**. Nothing runs until you enumerate or materialize it. If you stop the timer before `ToArray()`, you measure only the query setup.
+- PLINQ may decide to run some queries sequentially.
+
+### Degree of parallelism and overhead
+
+`MaxDegreeOfParallelism` is an **upper limit**. It is not an exact thread count, and it does not reserve processors.
+
+Parallel execution has costs: partitioning, scheduling, waiting for the last worker and merging results. If each item is very small, these costs can be larger than the benefit. Then the parallel version is **slower**.
+
+**Local state and reduction** — For a total, such as the cost of all shipments, let each worker keep a local subtotal. Combine the subtotals at the end. `Parallel.For` has an overload with local state. This avoids one shared update for each item.
+
+### Speedup, efficiency and Amdahl's Law
+
+Speedup:
+
+$$
+S = \frac{T_{sequential}}{T_{parallel}}
+$$
+
+Efficiency, where `P` is the number of processing resources that you assume:
+
+$$
+E = \frac{S}{P}
+$$
+
+Here `P` is often the configured degree of parallelism. This is an assumption. The configuration is a limit, not a measurement of processor use. Also, logical processors are not equal to physical cores.
+
+Amdahl's Law, where `f` is the parallel part of the work:
+
+$$
+S(P) = \frac{1}{(1 - f) + \frac{f}{P}}
+$$
+
+With `f = 0.9` (90% parallel, 10% sequential):
+
+| P | 1 | 2 | 4 | 8 | 16 | Without limit |
+|---|---|---|---|---|---|---|
+| Theoretical speedup | 1.00x | 1.82x | 3.08x | 4.71x | 6.40x | 10x |
+
+The model assumes a fixed workload. It ignores the extra costs of parallel execution. The 90% is an example, not a measured value for this demo.
+
+### Decision matrix
+
+| Need | Choose |
+|---|---|
+| CPU work over indexes, results by position | `Parallel.For` |
+| CPU work over a collection | `Parallel.ForEach` |
+| A query with filtering or projection over in-memory data | PLINQ |
+| Asynchronous I/O with a limit | `Parallel.ForEachAsync` or `SemaphoreSlim` |
+| Small or cheap workload | A sequential loop |
+
+### Demonstration
+
+Source: [CpuParallelism.cs](../demos/M08/CpuParallelism.cs). It uses [Pricing.cs](../src/ShipmentPricing.Core/Pricing.cs).
+
+From the repository root:
+
+```powershell
+dotnet run -c Release --file demos/M08/CpuParallelism.cs
+$LASTEXITCODE
+```
+
+Exit code `0` means that all results are equal to the sequential reference. Speed never changes the exit code.
+
+The demo runs each implementation three times for warm-up and three times with a timer. It shows the median. The first implementation changes in each round. Data preparation, output, checks and process startup are not measured.
+
+### Five-minute instructor walkthrough
+
+Run the demo **before** you start talking. See [slow startup](../README.md#troubleshooting-slow-dotnet-startup-optional).
+
+| Minute | Show | Say |
+|---|---|---|
+| 1 | Data setup and the reference | "Same data and same algorithm. The sequential result is the truth." |
+| 2 | `RunParallelFor` and `RunParallelForEach` | "One writer for each slot. No lock." |
+| 3 | `RunPlinq` | "`AsOrdered` keeps the order. `ToArray` runs the query." |
+| 4 | `Validate` and the measured loop | "Check every record. Do not time the check." |
+| 5 | The table | "Predict first. Why is a limit of four not exactly 4x?" |
+
+### Expected observations
+
+Always expected: 2,000 results, the same route and cost for each shipment, input order, and `PASS` in every row.
+
+Not guaranteed: the times, the speedup values and which implementation is fastest.
+
+Sample results, specific to one computer (12 logical processors, degree 4, three separate runs):
+
+| Implementation | Median ms | Speedup |
+|---|---|---|
+| Sequential | 101–116 | 1.00x |
+| `Parallel.For` | 31–35 | 3.24–3.33x |
+| `Parallel.ForEach` | 33–37 | 3.07–3.29x |
+| PLINQ (ordered) | 34–36 | 3.01–3.21x |
+
+In eight runs on the same computer, speedup varied from about 2.5x to 3.6x. The differences between the three parallel rows are inside this variation. They do not show that one API is faster.
+
+### Discussion questions
+
+**In-Class Discussion**
+
+- **Q1** — If a machine has 12 logical processors, why might a degree of parallelism of four provide better results?
+- **Q2** — If a parallel implementation is faster in a console application, should we use the same configuration inside an ASP.NET Core endpoint?
+
+**Self-Study and Additional Discussion**
+
+- **Q3** — What makes shipment pricing suitable for data parallelism?
+- **Q4** — When should we choose `Parallel.For` instead of `Parallel.ForEach`?
+- **Q5** — Why is an async lambda dangerous inside a synchronous `Parallel.ForEach` overload?
+- **Q6** — Does `MaxDegreeOfParallelism` specify an exact thread count?
+- **Q7** — Does PLINQ preserve input order automatically?
+- **Q8** — Why can `AsOrdered` introduce additional overhead?
+- **Q9** — Why must a PLINQ query be materialized inside the measurement boundary?
+- **Q10** — Why can parallel execution be slower than sequential execution?
+- **Q11** — How does load imbalance affect completion time?
+- **Q12** — How can local aggregation reduce contention?
+- **Q13** — Does 4x speedup on eight processing resources mean that CPU utilization is exactly 50%?
+- **Q14** — What limits speedup according to Amdahl's Law?
+- **Q15** — What happens when 100 simultaneous ASP.NET Core requests each start their own parallel loop?
+
+### Instructor answer key
+
+1. It may leave processors for other work, reduce contention for caches and memory, and reduce switching. Logical processors can share a physical core. It is not a rule. A higher degree may also be faster, so measure.
+2. Not without testing. A server runs many requests at the same time, and they share the processors. Each request with four workers can raise latency for the others. Measure under realistic load.
+3. The items are independent, the shared data is read-only, and the work is CPU-bound.
+4. `Parallel.For` for index ranges and indexed access. `Parallel.ForEach` for collections.
+5. The lambda becomes `async void`. The loop does not await it, and exceptions are not handled by the loop. Use `Parallel.ForEachAsync` for asynchronous bodies.
+6. No. It is an upper limit on concurrent operations. The runtime can use fewer, and different threads over time.
+7. No. Use `AsOrdered` when the order matters.
+8. Results that finish early may wait for earlier ones, and the merge must restore the order.
+9. The query is deferred. Without materialization, the timer does not include the calculation.
+10. Partitioning, scheduling, synchronization and merging have costs. Small items, shared state or a busy machine can make these costs larger than the gain.
+11. The batch ends when the last worker ends. Idle workers lower efficiency.
+12. Workers update their own values and combine them at the end, so they rarely touch shared state.
+13. No. Efficiency is 50% under the assumption of eight resources. Utilization is a different measurement. Workers can spin, wait for memory or share the machine with other processes.
+14. The sequential part. With 10% sequential work, speedup stays below 10x.
+15. The loops compete for the same ThreadPool and processors. The total can be hundreds of runnable work items. Latency rises and throughput may fall. A per-request limit does not limit the whole process. Higher parallelism does not guarantee better production throughput.
+
+### L5 Staff Engineer considerations
+
+- Decide the goal first: shorter batch time, higher throughput or lower latency. They can conflict.
+- Make correctness checks part of every performance comparison.
+- In a server, set a budget for CPU work across all requests, not only inside one loop.
+- Large batch work may need a queue and a separate worker service with its own capacity.
+- Choose the simplest version that meets the target. Keep the sequential version as a reference.
+
+**L5 question (2 minutes):** The pricing batch must run during business hours on the same servers as the tracking API. What do you measure, and what do you limit?
+
+### Optional instructor reading
+
+- **Caches and memory** — Workers share memory bandwidth and some caches. Writes by different cores to nearby memory can move cache lines between cores (false sharing). These effects can limit speedup.
+- **Warm-up** — The .NET JIT can recompile hot code during execution. Early runs can be slower, so the demo warms up more than once.
+- **Partitioning** — The default partitioners use different strategies for arrays, lists and other sequences. Custom partitioners are outside this module.
+- **Other measurements** — M10 and LAB02 use deeper measurement. BenchmarkDotNet gives more reliable results than one `Stopwatch` demo.

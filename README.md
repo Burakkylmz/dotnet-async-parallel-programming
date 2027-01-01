@@ -118,7 +118,7 @@ See the [LAB01 guide](labs/LAB01/README.md), the [endpoints](src/ShipmentTrackin
 
 ## Day 2
 
-Day 2 covers CPU parallelism and thread safety. The [Day 2 lab guide](labs/day-02.md) now contains M06 and M07.
+Day 2 covers CPU parallelism and thread safety. The [Day 2 lab guide](labs/day-02.md) now contains M06, M07 and M08.
 
 ### M06 demo — Threads and task scheduling
 
@@ -140,6 +140,16 @@ dotnet run -c Release --file demos/M07/SynchronizationAndSharedState.cs
 
 See the [M07 lab section](labs/day-02.md#m07--synchronization-and-shared-state) and the [demo source](demos/M07/SynchronizationAndSharedState.cs).
 
+### M08 demo — CPU parallelism
+
+No API is needed. Run from the repository root.
+
+```powershell
+dotnet run -c Release --file demos/M08/CpuParallelism.cs
+```
+
+See the [M08 lab section](labs/day-02.md#m08--cpu-parallelism) and the [demo source](demos/M08/CpuParallelism.cs).
+
 ## Later work
 
-Parallel pricing and the M08–M10 demos are later exercises.
+The parallel pricing lab (LAB02) and the M09–M10 demos are later exercises.
