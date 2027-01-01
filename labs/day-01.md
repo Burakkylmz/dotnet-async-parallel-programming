@@ -566,3 +566,244 @@ In Part A, the program observes the remaining tasks in the order A, C. This is t
 - **Timeouts with `WhenAny`** — Racing a task against `Task.Delay` does not stop the slow operation. Prefer cancellation tokens or `WaitAsync`, and check what really stops. M05 covers this.
 - **Concurrency limits** — None of the three APIs gives bounded concurrency by itself. Limit the work where it starts.
 - **EF Core** — Do not run several operations at the same time on one `DbContext` instance. Await each operation before you start another, or use separate `DbContext` instances where appropriate.
+
+## M04 — Bounded concurrency
+
+### Learning objectives
+
+After this module, you can:
+
+- Limit concurrent HTTP calls with `SemaphoreSlim` and `Parallel.ForEachAsync`.
+- Explain how the lifetime of a limiter changes the load on a downstream service.
+- Separate per-batch, per-process and system-wide limits.
+- Explain why a concurrency limit is not a rate limit.
+
+### Teaching plan (20 minutes)
+
+| Minutes | Topic |
+|---|---|
+| 3 | Unbounded concurrency |
+| 4 | `SemaphoreSlim` |
+| 4 | `Parallel.ForEachAsync` |
+| 3 | Per-batch vs. shared limits |
+| 4 | Instructor demonstration |
+| 2 | L5 engineering discussion |
+
+### Business scenario
+
+A logistics system tracks 12 shipments in one batch. The three carriers allow only a few calls at the same time. Several users can start batches together. The system must get all results without overloading the carriers.
+
+### Prerequisites
+
+- M01–M03
+- .NET 10 SDK and Windows PowerShell 5.1 or later
+- A free port 5002, and no other client of the mock during the run
+
+### Unbounded concurrency
+
+`Task.WhenAll` waits for the tasks that you give it. It does not control when they start or how many run. If 10,000 calls start together, all 10,000 are in progress.
+
+Possible resource problems are:
+
+- High memory use from many pending requests and responses
+- Many open connections, and port exhaustion
+- Timeouts and rate-limit errors
+- An overloaded carrier, which affects other users
+
+### SemaphoreSlim
+
+A `SemaphoreSlim` holds a number of **permits**.
+
+| Item | Meaning |
+|---|---|
+| Initial count | Permits that are free at the start |
+| Maximum count | The highest count that `Release` may reach |
+| `WaitAsync` | Takes a permit, or waits without blocking a thread until one is free |
+| `Release` | Returns a permit |
+
+The safe pattern has this order:
+
+1. `await gate.WaitAsync(token)` **before** `try`.
+2. Do the protected work inside `try`.
+3. Call `gate.Release()` inside `finally`.
+
+If the token is cancelled during the wait, no permit was taken. The code must not release one. The **permit lifetime** is the time between steps 1 and 3. Only work inside this time is limited. Dispose the semaphore only after all users of it have finished.
+
+### Parallel.ForEachAsync
+
+- `MaxDegreeOfParallelism` limits the loop bodies that run at the same time. It is not a thread count. Set it explicitly for I/O work.
+- The body is asynchronous. Await all its work inside the body, or the limit does not cover it.
+- Put the token in `ParallelOptions`. Pass the **body token** to the HTTP call. It is also cancelled when another iteration fails.
+- The loop returns no results. Create an array first and give each iteration its own index. This keeps the **input order**.
+- Do not call `List<T>.Add` from concurrent bodies. `List<T>` is not thread-safe for writes.
+
+### SemaphoreSlim vs. Parallel.ForEachAsync
+
+| Question | `SemaphoreSlim` with `WhenAll` | `Parallel.ForEachAsync` |
+|---|---|---|
+| What is limited? | Code between wait and release | Loop bodies of one loop |
+| Can it be shared across operations? | Yes, pass the same instance | No, each call has its own limit |
+| Tasks for 12 items | 12, most of them waiting | At most the limit is active |
+| Results | `WhenAll` returns them in input order | You store them |
+| When one item fails | The other items still run | The loop stops starting new items |
+| Main risk | Wrong acquire or release | Thinking that the limit is shared |
+
+### Per-batch vs. application-process limits
+
+**Two batches, each with its own limit**
+
+```mermaid
+flowchart LR
+    B1["Batch 1: limit 3"] -->|up to 3 calls| C[Carrier mock]
+    B2["Batch 2: limit 3"] -->|up to 3 calls| C
+```
+
+The carrier can receive 6 calls.
+
+**Two batches with one shared semaphore**
+
+```mermaid
+flowchart LR
+    B1["Batch 1: limit 3"] --> G["Shared SemaphoreSlim(3, 3)"]
+    B2["Batch 2: limit 3"] --> G
+    G -->|up to 3 calls| C[Carrier mock]
+```
+
+The carrier receives at most 3 calls from this process.
+
+**Three application replicas**
+
+```mermaid
+flowchart LR
+    R1["Replica 1: local limit 3"] -->|up to 3| C[Carrier]
+    R2["Replica 2: local limit 3"] -->|up to 3| C
+    R3["Replica 3: local limit 3"] -->|up to 3| C
+```
+
+The carrier can receive 9 calls. A `SemaphoreSlim`, even as a singleton, exists only in one process. Replicas need a separate capacity plan. For example, divide the carrier limit between replicas, or control it at a shared gateway.
+
+### Concurrency limiting vs. rate limiting
+
+| | Concurrency limit | Rate limit |
+|---|---|---|
+| Controls | Operations in progress now | Operations started in a time period |
+| Example | At most 3 calls at once | At most 10 calls per second |
+
+With a limit of 3, calls of 500 ms give about 6 calls per second. Calls of 50 ms give about 60. The same concurrency limit gives a different rate.
+
+### Queue growth and backpressure
+
+A semaphore limits running calls, not waiting calls. If work arrives faster than it finishes, the queue of waiters grows. This uses memory and increases latency. **Backpressure** means that the system slows down or rejects new work. Examples are a maximum queue length, or an HTTP 429 or 503 response.
+
+### Capacity planning with Little's Law
+
+`L = λ × W`
+
+- `λ` — average arrival rate: 40 requests per second
+- `W` — average time inside the measured boundary: 0.5 seconds
+- `L` — average operations inside that boundary: 40 × 0.5 = **20**
+
+Define the boundary first. If `W` is only the carrier call, `L` is the number of active calls. If `W` also includes queue time, `L` also includes waiting operations. The law uses long-term averages of a stable system, where work does not keep piling up.
+
+20 is an estimate, **not** a guaranteed safe production limit. Peaks, slow responses, carrier limits and memory all matter. Test it with load.
+
+### Source code
+
+[BoundedConcurrency.cs](../demos/M04/BoundedConcurrency.cs)
+
+### Run the demonstration
+
+Run all commands from the repository root.
+
+Window 1 — mock service:
+
+```powershell
+dotnet run -c Release --project src/CarrierMock.Api --no-launch-profile -- --urls http://localhost:5002
+```
+
+Window 2 — demonstration:
+
+```powershell
+dotnet run -c Release --file demos/M04/BoundedConcurrency.cs
+$LASTEXITCODE
+```
+
+The run takes about 15 seconds, plus the build time on the first run. Run it once before class. Press `Ctrl+C` in window 1 when you finish.
+
+Each batch uses 12 different shipments: `SHP-0001` to `SHP-0010`, `SHP-0013` and `SHP-0014`. Batches 1 and 2 use the same IDs on purpose. Each call is still an independent operation. `SHP-0011` and `SHP-0012` are not used, because the mock fails one and delays the other.
+
+### Four-minute instructor walkthrough
+
+| Minute | Action |
+|---|---|
+| 0–1 | Start the run. While it runs, ask the class to predict the peak of all five scenarios. |
+| 1–2 | Compare `RunSemaphoreAsync` with `RunParallelBatchAsync`. Show `WaitAsync`, `try` and `finally`. |
+| 2–3 | Compare scenarios 04 and 05. The key difference is where the semaphore is created. |
+| 3–4 | Read the table. Compare peak and elapsed time with the predictions. |
+
+### Expected measurements
+
+These values are from a local run. Your times will be different.
+
+| Scenario | Batches | Calls | Elapsed ms | Calls/s | Peak |
+|---|---:|---:|---:|---:|---:|
+| 01 Unbounded `WhenAll` | 1 | 12 | about 510 | about 23 | 12 |
+| 02 `SemaphoreSlim` | 1 | 12 | about 2,030 | about 5.9 | 3 |
+| 03 `Parallel.ForEachAsync` | 1 | 12 | about 2,040 | about 5.9 | 3 |
+| 04 Independent limits | 2 | 24 | about 2,040 | about 11.7 | 6 |
+| 05 Shared limit | 2 | 24 | about 4,070 | about 5.9 | 3 |
+
+The program checks results and peaks, not times. Each scenario has one of three states:
+
+| Status | Meaning | Exit code |
+|---|---|---|
+| `PASS` | The peak proves the point of the scenario. | 0 if all pass |
+| `LIMIT VIOLATED` | The peak is higher than the limit. | 1 |
+| `INCONCLUSIVE` | The calls did not overlap enough. Reduce other load and run again. | 1 |
+
+### Discussion questions
+
+1. Does `Task.WhenAll` limit concurrency?
+2. Why should `WaitAsync` execute before `try`/`finally`?
+3. What happens if we forget to release a semaphore permit?
+4. What happens if we release a permit that was never acquired?
+5. Does `MaxDegreeOfParallelism = 3` mean that exactly three threads are created?
+6. Why can two batches with a limit of three produce six concurrent HTTP calls?
+7. Why does a shared semaphore reduce the combined peak?
+8. Does a singleton `SemaphoreSlim` protect all application replicas?
+9. Does limiting concurrency to three guarantee three requests per second?
+10. Why can an unbounded implementation be faster in a controlled demo but dangerous in production?
+11. Can a semaphore alone prevent unlimited queue growth?
+12. How should an engineer choose the concurrency limit?
+13. Why can an array with one writer per index be safer and simpler than a shared `List<T>`?
+14. Is `SemaphoreSlim` guaranteed to process waiting operations in FIFO order?
+
+### Instructor answer key
+
+1. **No.** It only waits for the supplied tasks.
+2. A permit must be released only after it was acquired. If `WaitAsync` is inside `try` and is cancelled, `finally` releases a permit that the code never had.
+3. The permit is lost. After three lost permits, all later waits hang until cancellation.
+4. It can break the limit. If all permits are free, `SemaphoreSlim(3, 3)` throws `SemaphoreFullException`. The maximum count helps to find extra releases. If other operations hold permits, no exception occurs, and a fourth operation can enter.
+5. **No.** It limits concurrent loop bodies. While a body awaits I/O, it needs no thread. Bodies can also move between ThreadPool threads.
+6. Each `Parallel.ForEachAsync` call has its own limit. The limits add up.
+7. Both batches must take a permit from the same three permits before a call.
+8. **No.** It protects one process only.
+9. **No.** The rate also depends on how long each call takes.
+10. The mock answers 12 calls as fast as one. A real service has limited capacity. Too many calls cause queues, errors and timeouts.
+11. **No.** Waiting operations still exist and use memory. An incomplete `WaitAsync` does not occupy a worker thread, but its task and data stay in memory. Bound the queue or reject work.
+12. Start from the downstream limit and a Little's Law estimate. Measure latency, errors and resource use under load. Divide the budget between replicas. Review it when conditions change.
+13. Each index has one writer, so no shared collection structure changes. Order is also preserved. Concurrent `List<T>.Add` calls can lose items or throw.
+14. **No.** Do not depend on the order of waiting operations.
+
+### L5 Staff Engineer considerations
+
+- **Where to put the limit** — Put it around the scarce resource, and share it among all callers of that resource. One limiter per carrier stops a slow carrier from using all permits.
+- **Loop bodies** — A body that calls `Task.WhenAll` on more HTTP calls exceeds the apparent limit.
+- **Queue time** — Measure waiting time separately from call time. A healthy carrier time can hide a long queue.
+- **Replicas and scaling** — Automatic scaling multiplies local limits. Calculate the worst case with the maximum replica count.
+
+### Optional instructor reading
+
+- `HttpClient` can also limit connections with `SocketsHttpHandler.MaxConnectionsPerServer`. This limits connections, not operations, and it differs between HTTP/1.1 and HTTP/2.
+- .NET has rate limiter types in `System.Threading.RateLimiting`. This course does not implement them here.
+- `Channel<T>` with a bounded capacity is a later topic for producer and consumer queues.

@@ -59,6 +59,17 @@ dotnet run -c Release --file demos/M03/WhenAnyAndWhenEach.cs
 
 See the [M03 lab section](labs/day-01.md), [WhenAll.cs](demos/M03/WhenAll.cs) and [WhenAnyAndWhenEach.cs](demos/M03/WhenAnyAndWhenEach.cs).
 
+## M04 demo — Bounded concurrency
+
+Start the mock in one terminal. Run the demo in a second terminal. No other client may use the mock during the run.
+
+```powershell
+dotnet run -c Release --project src/CarrierMock.Api --no-launch-profile -- --urls http://localhost:5002
+dotnet run -c Release --file demos/M04/BoundedConcurrency.cs
+```
+
+See the [M04 lab section](labs/day-01.md) and the [demo source](demos/M04/BoundedConcurrency.cs).
+
 ## Later work
 
-The concurrent endpoint, shared gate, parallel pricing and the M04–M10 demos are later exercises.
+The concurrent endpoint, shared gate, parallel pricing and the M05–M10 demos are later exercises.
